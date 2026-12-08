@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/byteability/arc/compare/v0.6.0...v0.7.0) (2026-12-08)
+
+
+### Features
+
+* **add:** record the bender project with --project ([#35](https://github.com/byteability/arc/issues/35)) ([03d87d2](https://github.com/byteability/arc/commit/03d87d2e0aec7fd441593cefbc96346e5fbda692))
+
 ## [0.6.0](https://github.com/byteability/arc/compare/v0.5.1...v0.6.0) (2026-12-08)
 
 
