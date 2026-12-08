@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/byteability/arc/compare/v0.5.1...v0.6.0) (2026-12-08)
+
+
+### Features
+
+* **add:** archive the bender project of the folder ([#32](https://github.com/byteability/arc/issues/32)) ([d8b8896](https://github.com/byteability/arc/commit/d8b8896938e36cace63c179dd463c93a0b8db8dd))
+
 ## [0.5.1](https://github.com/byteability/arc/compare/v0.5.0...v0.5.1) (2026-11-17)
 
 
