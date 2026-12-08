@@ -27,6 +27,7 @@ Timestamps are UTC, formatted as `2026-11-11T10:15:30Z`. Paths are absolute. `ar
 | `file_count` | number of regular files archived |
 | `sha256` | checksum of the archive file; checked before every restore |
 | `source_deleted` | `true` if `--delete` was given; a later `delete_failed` event overrides it |
+| `project` | only with `--project`: the bender project the archive belongs to |
 
 This line is written only after the archive has been verified and moved into place.
 

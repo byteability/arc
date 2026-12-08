@@ -226,6 +226,22 @@ class CliTests(TempEnvCase):
         self.assertEqual((code, err), (0, ""))
         archive.assert_not_called()
 
+    def test_project_option_records_and_asks_nothing(self):
+        src = self.make_project()
+        code, out, err, archive, gh_archive = self.run_bender("add", str(src), "--delete", "--project", "acme-proj")
+        self.assertEqual(code, 0)
+        self.assertNotIn("[y/N]", err)
+        archive.assert_not_called()
+        gh_archive.assert_not_called()
+        [rec] = history.read(self.archive_dir)
+        self.assertEqual((rec["event"], rec["project"], rec["source_deleted"]), ("add", "acme-proj", True))
+        self.assertNotIn("archived bender project", out)
+
+    def test_no_project_field_without_option(self):
+        self.run_cli("add", str(self.make_source()))
+        [rec] = history.read(self.archive_dir)
+        self.assertNotIn("project", rec)
+
     def test_project_archive_fails(self):
         code, out, err, _, _ = self.run_bender("add", str(self.make_project()), error=BenderError("no project"))
         self.assertEqual(code, 1)
