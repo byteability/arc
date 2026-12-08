@@ -73,6 +73,24 @@ arc asks only when all of these are true:
 - `FOLDER/.git/config` has an `origin` remote on `github.com`, in the form `git@github.com:owner/repo`, `ssh://git@github.com/owner/repo` or `https://github.com/owner/repo`. SSH host aliases (for example `github-work:owner/repo`), other hosts, and clones in a parent folder or a subfolder are not detected.
 - The [GitHub CLI](https://cli.github.com/) (`gh`) is installed and logged in, the repo is not archived yet, and your account has admin permission on it. If not, arc prints an `arc: note:` line with the reason and continues with the local archive.
 
+### Bender project of the folder
+
+If `FOLDER` has the marker `.bender/project.yaml` that [bender](https://github.com/byteability/bender) writes, `arc add` asks this question before the GitHub question:
+
+```
+Archive bender project acme-proj as well (its GitHub repo, Drive and Jira too)? [y/N]
+```
+
+After a yes, and after the local archive is verified and recorded (and the source is deleted, with `--delete`), arc runs:
+
+```sh
+bender project archive acme-proj --arc-id <id> --arc-file <archive file> [--removed <source path>]
+```
+
+`--removed` is given only when the source was deleted. bender archives the project's GitHub repo, Drive and Jira, records the archive in its registry, and drops the deployment of the deleted folder. arc prints `archived bender project acme-proj` and each bender warning as `arc: warning: bender: ...`. The GitHub question is then not asked, because bender archives the repo.
+
+After a no, arc asks the GitHub question as usual. arc asks the bender question only on a terminal and only when `bender` is on `PATH`. If it is not, arc prints an `arc: note:` line and continues. If bender fails, arc exits with status 1, and the local archive and its history record stay complete and usable.
+
 arc stores no GitHub token. It uses the account that `gh` is logged in with.
 
 ## arc list

@@ -15,6 +15,10 @@ Without `--delete`, the source is never touched.
 
 If deleting the source fails partway (for example, a file you aren't allowed to remove), arc appends a `delete_failed` event and exits with status 1. The archive is complete and usable; check the source folder for what is left. `arc list` won't mark that archive as `[deleted]`.
 
+## bender is changed only when you say yes
+
+If the folder belongs to a bender project, `arc add` asks if the project must be archived too. The same rules apply as for GitHub below: the default is no, a run that is not on a terminal is never asked, and bender runs only after the local archive, the history record and the source deletion succeeded. bender archives but never deletes.
+
 ## GitHub is changed only when you say yes
 
 If the folder is a clone of a GitHub repo, `arc add` asks if the repo must be archived on GitHub too (see the [command reference](commands.md#github-repo-of-the-folder)). The default answer is no, and a run that is not on a terminal is never asked.

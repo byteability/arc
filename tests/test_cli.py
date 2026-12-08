@@ -5,6 +5,7 @@ import tarfile
 from unittest import mock
 
 from arc import cli, history
+from arc.bender import BenderError
 from arc.github import GitHubError
 from helpers import TempEnvCase
 
@@ -173,6 +174,65 @@ class CliTests(TempEnvCase):
         self.assertTrue(os.path.exists(archive_path))
         self.assertIn(f"arc: error: archived to {archive_path} but archiving GitHub repo acme/proj failed: HTTP 403", err)
         self.assertEqual(self.events(), [("add", None)])
+
+    def make_project(self, name="proj", slug="acme-proj"):
+        src = self.make_clone(name)
+        (src / ".bender").mkdir()
+        (src / ".bender" / "project.yaml").write_text(f"slug: {slug}\n")
+        return src
+
+    def run_bender(self, *argv, answer="y\n", reason=None, warnings=(), error=None):
+        with mock.patch("arc.bender.check", return_value=reason), \
+                mock.patch("arc.bender.archive", return_value=list(warnings), side_effect=error) as archive:
+            code, out, err, _, gh_archive = self.run_tty(*argv, answer=answer)
+        return code, out, err, archive, gh_archive
+
+    def test_project_yes(self):
+        src = self.make_project()
+        code, out, err, archive, gh_archive = self.run_bender("add", str(src), "--delete", warnings=["no Jira"])
+        self.assertEqual(code, 0)
+        self.assertTrue(err.startswith("Archive bender project acme-proj as well (its GitHub repo, Drive and Jira too)? [y/N] "))
+        self.assertNotIn("Archive GitHub repo", err)
+        self.assertIn("arc: warning: bender: no Jira", err)
+        gh_archive.assert_not_called()
+        rec = next(history.read(self.archive_dir))
+        archive.assert_called_once_with("acme-proj", rec["id"], self.archive_dir / rec["archive_path"], str(src))
+        self.assertEqual(out.splitlines()[-1], "archived bender project acme-proj")
+        records = list(history.read(self.archive_dir))
+        self.assertEqual([(r["event"], r.get("project")) for r in records], [("add", None), ("project_archived", "acme-proj")])
+        self.assertEqual(records[1]["id"], rec["id"])
+
+    def test_project_kept_source_not_removed(self):
+        _, _, _, archive, _ = self.run_bender("add", str(self.make_project()))
+        self.assertIsNone(archive.call_args.args[3])
+
+    def test_project_no_falls_back_to_repo(self):
+        code, _, err, archive, gh_archive = self.run_bender("add", str(self.make_project()), answer="n\ny\n")
+        self.assertEqual(code, 0)
+        self.assertIn("Archive GitHub repo acme/proj as well? [y/N] ", err)
+        archive.assert_not_called()
+        gh_archive.assert_called_once_with("acme/proj")
+
+    def test_project_bender_missing(self):
+        code, _, err, archive, _ = self.run_bender("add", str(self.make_project()), reason="bender is not installed",
+                                                   answer="n\n")
+        self.assertEqual(code, 0)
+        self.assertIn("arc: note: bender project acme-proj found, but bender is not installed; not archiving it\n", err)
+        archive.assert_not_called()
+
+    def test_project_not_interactive(self):
+        with mock.patch("arc.bender.archive") as archive:
+            code, _, err = self.run_cli("add", str(self.make_project()))
+        self.assertEqual((code, err), (0, ""))
+        archive.assert_not_called()
+
+    def test_project_archive_fails(self):
+        code, out, err, _, _ = self.run_bender("add", str(self.make_project()), error=BenderError("no project"))
+        self.assertEqual(code, 1)
+        archive_path = out.split()[1]
+        self.assertTrue(os.path.exists(archive_path))
+        self.assertIn(f"arc: error: archived to {archive_path} but archiving bender project acme-proj failed: no project", err)
+        self.assertEqual([e for e, _ in self.events()], ["add"])
 
     def test_empty_list(self):
         self.assertEqual(self.run_cli("list"), (0, "", ""))
