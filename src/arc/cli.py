@@ -6,8 +6,9 @@ import tarfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from arc import archiver, config, github, history, restore, update
+from arc import archiver, bender, config, github, history, restore, update
 from arc.archiver import ArchiveError
+from arc.bender import BenderError
 from arc.config import ConfigError
 from arc.github import GitHubError
 from arc.install import version_string
@@ -50,6 +51,47 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def ask(question: str) -> bool:
+    print(f"{question} [y/N] ", end="", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
+
+
+def confirm_project(folder: str, archive_dir: Path) -> str | None:
+    """Ask if the bender project of the folder must be marked archived. Return its slug on a Yes answer."""
+    src = archiver.validate_source(folder, archive_dir)
+    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+        return None
+    slug = bender.detect(src)
+    if slug is None:
+        return None
+    reason = bender.check()
+    if reason:
+        print(f"arc: note: bender project {slug} found, but {reason}; not archiving it", file=sys.stderr)
+        return None
+    return slug if ask(f"Archive bender project {slug} as well (its GitHub repo, Drive and Jira too)?") else None
+
+
+def archive_project(slug: str, rec: dict, archive_dir: Path) -> None:
+    removed = rec["source_path"] if rec["source_deleted"] else None
+    try:
+        warnings = bender.archive(slug, rec["id"], archive_dir / rec["archive_path"], removed)
+    except BenderError as e:
+        raise BenderError(
+            f"archived to {archive_dir / rec['archive_path']} but archiving bender project {slug} failed: {e}") from e
+    for warning in warnings:
+        print(f"arc: warning: bender: {warning}", file=sys.stderr)
+    try:
+        history.append(archive_dir, {
+            "event": "project_archived",
+            "id": rec["id"],
+            "timestamp": archiver.iso(datetime.now(UTC)),
+            "project": slug,
+        })
+    except OSError as e:
+        raise BenderError(f"bender project {slug} is archived but the history append failed: {e}") from e
+    print(f"archived bender project {slug}")
+
+
 def confirm_repo(folder: str, archive_dir: Path) -> str | None:
     """Ask if the GitHub repo of the folder must be archived too. Return "owner/repo" on a Yes answer."""
     src = archiver.validate_source(folder, archive_dir)
@@ -62,8 +104,7 @@ def confirm_repo(folder: str, archive_dir: Path) -> str | None:
     if reason:
         print(f"arc: note: GitHub repo {repo} found, but {reason}; not archiving it", file=sys.stderr)
         return None
-    print(f"Archive GitHub repo {repo} as well? [y/N] ", end="", file=sys.stderr, flush=True)
-    return repo if sys.stdin.readline().strip().lower() in ("y", "yes") else None
+    return repo if ask(f"Archive GitHub repo {repo} as well?") else None
 
 
 def archive_repo(repo: str, rec: dict, archive_dir: Path) -> None:
@@ -90,11 +131,14 @@ def run(args: argparse.Namespace, progress: Progress) -> None:
         return
     cfg = config.load({"ARCHIVE_DIR": args.archive_dir})
     if args.command == "add":
-        repo = confirm_repo(args.folder, cfg.archive_dir)
+        project = confirm_project(args.folder, cfg.archive_dir)
+        repo = None if project else confirm_repo(args.folder, cfg.archive_dir)
         rec = archiver.create(args.folder, cfg, delete=args.delete, progress=progress)
         print(f"{rec['id']}  {cfg.archive_dir / rec['archive_path']}")
         if rec["source_deleted"]:
             print(f"deleted {rec['source_path']}")
+        if project:
+            archive_project(project, rec, cfg.archive_dir)
         if repo:
             archive_repo(repo, rec, cfg.archive_dir)
     elif args.command in ("list", "search"):
@@ -112,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     progress = Progress()
     try:
         run(args, progress)
-    except (ConfigError, ArchiveError, GitHubError, UpdateError, OSError, tarfile.TarError) as e:
+    except (ConfigError, ArchiveError, BenderError, GitHubError, UpdateError, OSError, tarfile.TarError) as e:
         progress.close()
         print(f"arc: error: {e}", file=sys.stderr)
         return EXIT_USAGE if isinstance(e, ConfigError) else EXIT_ERROR
