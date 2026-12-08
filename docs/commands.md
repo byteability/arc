@@ -36,7 +36,7 @@ The `add`, `list`, `search` and `restore` commands also accept `--archive-dir DI
 ## arc add
 
 ```
-arc add FOLDER [--delete] [--archive-dir DIR]
+arc add FOLDER [--delete] [--project SLUG] [--archive-dir DIR]
 ```
 
 Archives `FOLDER` into `ARCHIVE_DIR` as `<folder name>-<UTC timestamp>.tar.zst`, verifies it, and records it in the history.
@@ -89,7 +89,9 @@ bender project archive acme-proj --arc-id <id> --arc-file <archive file> [--remo
 
 `--removed` is given only when the source was deleted. bender archives the project's GitHub repo, Drive and Jira, records the archive in its registry, and drops the deployment of the deleted folder. arc prints `archived bender project acme-proj` and each bender warning as `arc: warning: bender: ...`. The GitHub question is then not asked, because bender archives the repo.
 
-After a no, arc asks the GitHub question as usual. arc asks the bender question only on a terminal and only when `bender` is on `PATH`. If it is not, arc prints an `arc: note:` line and continues. If bender fails, arc exits with status 1, and the local archive and its history record stay complete and usable.
+After a no, arc asks the GitHub question as usual.
+
+`--project SLUG` records the archive as part of bender project `SLUG`: the `add` history event gets `"project": "SLUG"`. arc then asks neither question and does not call bender. bender sets it when `bender project archive SLUG --local` runs arc, and archives the project itself afterwards. arc asks the bender question only on a terminal and only when `bender` is on `PATH`. If it is not, arc prints an `arc: note:` line and continues. If bender fails, arc exits with status 1, and the local archive and its history record stay complete and usable.
 
 arc stores no GitHub token. It uses the account that `gh` is logged in with.
 

@@ -110,7 +110,7 @@ def _fsync_dir(path: Path) -> None:
 
 
 def create(folder: str | Path, config: Config, delete: bool = False, now: datetime | None = None,
-           progress: Progress | None = None) -> dict:
+           progress: Progress | None = None, project: str | None = None) -> dict:
     progress = progress or Progress(enabled=False)
     archive_dir = config.archive_dir
     src = validate_source(folder, archive_dir)
@@ -174,6 +174,8 @@ def create(folder: str | Path, config: Config, delete: bool = False, now: dateti
         "sha256": digest,
         "source_deleted": delete,
     }
+    if project:
+        record["project"] = project
     try:
         history.append(archive_dir, record)
     except OSError as e:

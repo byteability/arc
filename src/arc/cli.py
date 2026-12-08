@@ -34,6 +34,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("add", parents=[common], help="archive a folder")
     p.add_argument("folder")
     p.add_argument("--delete", action="store_true", help="delete the source after a verified, recorded archive")
+    p.add_argument("--project", metavar="SLUG",
+                   help="record the bender project of the archive; set by bender, which archives the project itself")
 
     p = sub.add_parser("list", parents=[common], help="list archives, newest first")
     p.add_argument("--limit", type=int)
@@ -131,9 +133,9 @@ def run(args: argparse.Namespace, progress: Progress) -> None:
         return
     cfg = config.load({"ARCHIVE_DIR": args.archive_dir})
     if args.command == "add":
-        project = confirm_project(args.folder, cfg.archive_dir)
-        repo = None if project else confirm_repo(args.folder, cfg.archive_dir)
-        rec = archiver.create(args.folder, cfg, delete=args.delete, progress=progress)
+        project = None if args.project else confirm_project(args.folder, cfg.archive_dir)
+        repo = None if project or args.project else confirm_repo(args.folder, cfg.archive_dir)
+        rec = archiver.create(args.folder, cfg, delete=args.delete, progress=progress, project=args.project)
         print(f"{rec['id']}  {cfg.archive_dir / rec['archive_path']}")
         if rec["source_deleted"]:
             print(f"deleted {rec['source_path']}")
