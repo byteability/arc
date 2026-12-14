@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from arc import history
-from arc.archiver import ArchiveError, iso, sha256_file
+from arc.archiver import ArchiveError, Canceled, iso, sha256_file
 from arc.config import Config
 from arc.progress import CountingReader, Progress
 
@@ -50,9 +50,12 @@ def restore(config: Config, archive_id: str, to: str | Path | None = None, force
         return tarfile.tar_filter(member, dest_path)
 
     progress.phase("extracting", archive.stat().st_size)
-    with archive.open("rb") as raw, zstd.ZstdFile(CountingReader(raw, progress)) as z:
-        with tarfile.open(fileobj=z, mode="r|") as tar:
-            tar.extractall(target_dir, filter=extract_filter)
+    try:
+        with archive.open("rb") as raw, zstd.ZstdFile(CountingReader(raw, progress)) as z:
+            with tarfile.open(fileobj=z, mode="r|") as tar:
+                tar.extractall(target_dir, filter=extract_filter)
+    except KeyboardInterrupt as e:
+        raise Canceled(f"{dest} is only partly restored") from e
     progress.end()
 
     history.append(config.archive_dir, {

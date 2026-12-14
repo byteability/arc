@@ -87,11 +87,45 @@ class CliTests(TempEnvCase):
     def events(self):
         return [(r["event"], r.get("repo")) for r in history.read(self.archive_dir)]
 
+    def test_cancel_answer_archives_nothing(self):
+        src = self.make_clone()
+        code, out, err, _, archive = self.run_tty("add", str(src), "--delete", answer="c\n")
+        self.assertEqual(code, 130)
+        self.assertEqual(out, "")
+        self.assertTrue(err.endswith("[y/N/c] arc: user canceled: nothing was archived\n"))
+        archive.assert_not_called()
+        self.assertTrue(src.exists())
+        self.assertEqual(self.events(), [])
+
+    def test_ctrl_c_at_prompt(self):
+        src = self.make_clone()
+        with mock.patch.object(FakeTTY, "readline", side_effect=KeyboardInterrupt):
+            code, out, err, _, _ = self.run_tty("add", str(src))
+        self.assertEqual(code, 130)
+        self.assertTrue(err.endswith("[y/N/c] \narc: user canceled: nothing was archived\n"))
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.events(), [])
+
+    def test_ctrl_c_while_archiving(self):
+        src = self.make_source()
+        with mock.patch.object(tarfile.TarFile, "addfile", side_effect=KeyboardInterrupt):
+            code, out, err = self.run_cli("add", str(src))
+        self.assertEqual((code, out, err), (130, "", "arc: user canceled\n"))
+        self.assertEqual(self.events(), [])
+
+    def test_ctrl_c_while_archiving_repo(self):
+        src = self.make_clone()
+        code, out, err, _, _ = self.run_tty("add", str(src), archive_error=KeyboardInterrupt)
+        self.assertEqual(code, 130)
+        self.assertIn(f"arc: user canceled: archived to {out.split()[1]}, but archiving GitHub repo acme/proj "
+                      "was stopped\n", err)
+        self.assertEqual(self.events(), [("add", None)])
+
     def test_repo_yes(self):
         src = self.make_clone()
         code, out, err, _, archive = self.run_tty("add", str(src), "--delete", answer="YES\n")
         self.assertEqual(code, 0)
-        self.assertTrue(err.startswith("Archive GitHub repo acme/proj as well? [y/N] "))
+        self.assertTrue(err.startswith("Archive GitHub repo acme/proj as well? [y/N/c] "))
         archive.assert_called_once_with("acme/proj")
         lines = out.splitlines()
         self.assertEqual(len(lines), 3)
@@ -196,7 +230,7 @@ class CliTests(TempEnvCase):
         self.assertTrue(err.startswith(
             "bender project acme-proj has these resources:\n"
             "  github  acme/proj  https://github.com/acme/proj\n"
-            "Archive bender project acme-proj and these resources as well? [y/N] "))
+            "Archive bender project acme-proj and these resources as well? [y/N/c] "))
         self.assertNotIn("Archive GitHub repo", err)
         self.assertIn("arc: warning: bender: no Jira", err)
         gh_archive.assert_not_called()
@@ -214,7 +248,7 @@ class CliTests(TempEnvCase):
     def test_project_no_falls_back_to_repo(self):
         code, _, err, archive, gh_archive = self.run_bender("add", str(self.make_project()), answer="n\ny\n")
         self.assertEqual(code, 0)
-        self.assertIn("Archive GitHub repo acme/proj as well? [y/N] ", err)
+        self.assertIn("Archive GitHub repo acme/proj as well? [y/N/c] ", err)
         archive.assert_not_called()
         gh_archive.assert_called_once_with("acme/proj")
 

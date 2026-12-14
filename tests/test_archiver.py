@@ -123,6 +123,24 @@ class ArchiverTests(TempEnvCase):
         self.assertTrue(src.exists())
         self.assertTrue((self.archive_dir / "proj-20261110T101530Z.tar.zst").exists())
 
+    def test_compression_interrupt_leaves_nothing(self):
+        src = self.make_source()
+        with mock.patch.object(tarfile.TarFile, "addfile", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                archiver.create(src, self.config, delete=True, now=NOW)
+        self.assert_nothing_written()
+        self.assertTrue(src.exists())
+
+    def test_rmtree_interrupt_logs_delete_failed(self):
+        src = self.make_source()
+        with mock.patch.object(archiver.shutil, "rmtree", side_effect=KeyboardInterrupt):
+            with self.assertRaisesRegex(archiver.Canceled, "only partly deleted"):
+                archiver.create(src, self.config, delete=True, now=NOW)
+        records = list(history.read(self.archive_dir))
+        self.assertEqual([r["event"] for r in records], ["add", "delete_failed"])
+        self.assertEqual(records[1]["error"], "canceled by the user")
+        self.assertTrue((self.archive_dir / "proj-20261110T101530Z.tar.zst").exists())
+
     def test_relative_path_resolved(self):
         self.make_source()
         cwd = os.getcwd()

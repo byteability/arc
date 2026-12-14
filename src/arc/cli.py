@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from arc import archiver, bender, config, github, history, restore, update
-from arc.archiver import ArchiveError
+from arc.archiver import ArchiveError, Canceled
 from arc.bender import BenderError
 from arc.config import ConfigError
 from arc.github import GitHubError
@@ -15,7 +15,7 @@ from arc.install import version_string
 from arc.progress import Progress, human_size
 from arc.update import UpdateError
 
-EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
+EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_CANCELED = 0, 1, 2, 130
 
 
 def format_row(r: dict) -> str:
@@ -54,8 +54,16 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def ask(question: str) -> bool:
-    print(f"{question} [y/N] ", end="", file=sys.stderr, flush=True)
-    return sys.stdin.readline().strip().lower() in ("y", "yes")
+    """Return True on yes and False on no. Raise Canceled on c (cancel) or Ctrl+C."""
+    print(f"{question} [y/N/c] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = sys.stdin.readline().strip().lower()
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        raise Canceled("nothing was archived") from None
+    if answer in ("c", "cancel"):
+        raise Canceled("nothing was archived")
+    return answer in ("y", "yes")
 
 
 def confirm_project(folder: str, archive_dir: Path) -> str | None:
@@ -86,6 +94,9 @@ def archive_project(slug: str, rec: dict, archive_dir: Path) -> None:
     removed = rec["source_path"] if rec["source_deleted"] else None
     try:
         warnings = bender.archive(slug, rec["id"], archive_dir / rec["archive_path"], removed)
+    except KeyboardInterrupt as e:
+        raise Canceled(
+            f"archived to {archive_dir / rec['archive_path']}, but archiving bender project {slug} was stopped") from e
     except BenderError as e:
         raise BenderError(
             f"archived to {archive_dir / rec['archive_path']} but archiving bender project {slug} failed: {e}") from e
@@ -121,6 +132,9 @@ def confirm_repo(folder: str, archive_dir: Path) -> str | None:
 def archive_repo(repo: str, rec: dict, archive_dir: Path) -> None:
     try:
         github.archive(repo)
+    except KeyboardInterrupt as e:
+        raise Canceled(
+            f"archived to {archive_dir / rec['archive_path']}, but archiving GitHub repo {repo} was stopped") from e
     except GitHubError as e:
         raise GitHubError(
             f"archived to {archive_dir / rec['archive_path']} but archiving GitHub repo {repo} failed: {e}") from e
@@ -171,6 +185,11 @@ def main(argv: list[str] | None = None) -> int:
         progress.close()
         print(f"arc: error: {e}", file=sys.stderr)
         return EXIT_USAGE if isinstance(e, ConfigError) else EXIT_ERROR
+    except (Canceled, KeyboardInterrupt) as e:
+        progress.close()
+        detail = f": {e}" if isinstance(e, Canceled) else ""
+        print(f"arc: user canceled{detail}", file=sys.stderr)
+        return EXIT_CANCELED
     return EXIT_OK
 
 

@@ -13,7 +13,7 @@ arc is built so that a failure at any point leaves your data in at least one com
 
 Without `--delete`, the source is never touched.
 
-If deleting the source fails partway (for example, a file you aren't allowed to remove), arc appends a `delete_failed` event and exits with status 1. The archive is complete and usable; check the source folder for what is left. `arc list` won't mark that archive as `[deleted]`.
+If deleting the source fails partway (for example, a file you aren't allowed to remove), arc appends a `delete_failed` event and exits with status 1. The archive is complete and usable; check the source folder for what is left. `arc list` won't mark that archive as `[deleted]`. The same applies when you press Ctrl+C during the deletion, but arc exits with status 130 and prints `arc: user canceled`.
 
 ## bender is changed only when you say yes
 
