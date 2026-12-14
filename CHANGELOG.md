@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/byteability/arc/compare/v0.8.1...v0.9.0) (2026-12-14)
+
+
+### Features
+
+* **restore:** unarchive or recreate the GitHub repo on restore ([#42](https://github.com/byteability/arc/issues/42)) ([dae1ca2](https://github.com/byteability/arc/commit/dae1ca2e6f1aee175956afbc81697896214c5516))
+
 ## [0.8.1](https://github.com/byteability/arc/compare/v0.8.0...v0.8.1) (2026-12-14)
 
 
