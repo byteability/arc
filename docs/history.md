@@ -59,6 +59,35 @@ The archive itself is complete and usable. The source may be partly deleted.
 
 This line is written only when you answered yes to the question from `arc add` and GitHub archived the repo.
 
+### `repo_unarchived`: the GitHub repo of a restored archive was unarchived
+
+```json
+{"event": "repo_unarchived", "id": "proj-20261111T101530Z", "timestamp": "2026-11-12T08:00:05Z", "repo": "acme/proj"}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | the archive restored in the same `arc restore` run |
+| `timestamp` | when GitHub accepted the request |
+| `repo` | the GitHub repo, as `owner/repo` |
+
+This line is written only when you answered yes to the unarchive question from `arc restore` and GitHub unarchived the repo.
+
+### `repo_created`: a GitHub repo was created for a restored archive
+
+```json
+{"event": "repo_created", "id": "proj-20261111T101530Z", "timestamp": "2026-11-12T08:00:05Z", "repo": "acme/proj", "visibility": "private"}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | the archive restored in the same `arc restore` run |
+| `timestamp` | when GitHub created the repo |
+| `repo` | the new GitHub repo, as `owner/repo` |
+| `visibility` | `private` or `public` |
+
+This line is written when `gh repo create` succeeds, before the push. If the push then fails, the line stays, because the repo exists.
+
 ### `project_archived`: the bender project of the folder was archived
 
 ```json
@@ -90,7 +119,7 @@ This line is written only when you answered yes to the bender question from `arc
 
 - Each `add` event is one archive. `list` shows them newest first, and `search` filters them by id or source path, ignoring case.
 - A `delete_failed` event for an archive sets its `source_deleted` to `false`, so `[deleted]` isn't shown for it.
-- `restore`, `repo_archived` and `project_archived` events are kept as a log and don't change the list.
+- `restore`, `repo_archived`, `repo_unarchived`, `repo_created` and `project_archived` events are kept as a log and don't change the list.
 - Lines that aren't valid JSON objects are skipped with `arc: warning: skipping malformed history line N` on stderr. The rest of the file is still used.
 
 ## Using it from other tools

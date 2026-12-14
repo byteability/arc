@@ -1,4 +1,4 @@
-"""Find the GitHub repo of a folder and archive it on GitHub through the gh CLI."""
+"""Find the GitHub repo of a folder, and archive, unarchive or create it on GitHub through the gh CLI."""
 
 import json
 import re
@@ -13,6 +13,8 @@ _URL = re.compile(
     r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?",
     re.IGNORECASE,
 )
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
+_MISSING = "Could not resolve to a Repository"
 
 
 class GitHubError(Exception):
@@ -32,16 +34,20 @@ def _origin_url(config: Path) -> str | None:
     return None
 
 
-def detect(src: Path) -> str | None:
-    """Return "owner/repo" when src is the top folder of a github.com clone."""
+def origin_url(src: Path) -> str | None:
+    """Return the url of the origin remote of the clone at src, or None."""
     git_dir = src / ".git"
     if not git_dir.is_dir():
         return None
     try:
-        url = _origin_url(git_dir / "config")
+        return _origin_url(git_dir / "config")
     except (OSError, UnicodeDecodeError):
         return None
-    match = _URL.fullmatch(url or "")
+
+
+def detect(src: Path) -> str | None:
+    """Return "owner/repo" when src is the top folder of a github.com clone."""
+    match = _URL.fullmatch(origin_url(src) or "")
     return f"{match[1]}/{match[2]}" if match else None
 
 
@@ -75,3 +81,65 @@ def check(repo: str) -> str | None:
 
 def archive(repo: str) -> None:
     _gh("repo", "archive", repo, "--yes", timeout=ARCHIVE_TIMEOUT)
+
+
+def valid_name(repo: str) -> bool:
+    return bool(_NAME.fullmatch(repo)) and repo.split("/")[1] not in (".", "..")
+
+
+def status(repo: str) -> tuple[str, str | None]:
+    """Return (state, reason): state is archived, active, no-admin, missing, or error with a reason."""
+    if shutil.which("gh") is None:
+        return "error", "gh is not installed"
+    try:
+        info = json.loads(_gh("repo", "view", repo, "--json", "isArchived,viewerCanAdminister", timeout=CHECK_TIMEOUT))
+    except GitHubError as e:
+        return ("missing", None) if _MISSING in str(e) else ("error", f"gh could not read it ({e})")
+    except ValueError as e:
+        return "error", f"gh could not read it ({e})"
+    if not info.get("isArchived"):
+        return "active", None
+    return ("archived" if info.get("viewerCanAdminister") else "no-admin"), None
+
+
+def unarchive(repo: str) -> None:
+    _gh("repo", "unarchive", repo, "--yes", timeout=ARCHIVE_TIMEOUT)
+
+
+def login() -> str:
+    return _gh("api", "user", "--jq", ".login", timeout=CHECK_TIMEOUT).strip()
+
+
+def create(repo: str, visibility: str) -> None:
+    _gh("repo", "create", repo, f"--{visibility}", timeout=ARCHIVE_TIMEOUT)
+
+
+def _git(dest: Path, *args: str) -> None:
+    try:
+        result = subprocess.run(["git", "-C", str(dest), *args], capture_output=True, text=True)
+    except OSError as e:
+        raise GitHubError(str(e)) from e
+    if result.returncode != 0:
+        lines = result.stderr.strip().splitlines()
+        raise GitHubError(lines[-1] if lines else f"git exited with status {result.returncode}")
+
+
+def remote_url(dest: Path, repo: str) -> str:
+    """Return the url for repo in the form of the old origin url, else of the gh git_protocol."""
+    old = origin_url(dest)
+    if old is None:
+        try:
+            ssh = _gh("config", "get", "git_protocol", timeout=CHECK_TIMEOUT).strip() == "ssh"
+        except GitHubError:
+            ssh = False
+    else:
+        ssh = old.lower().startswith(("git@", "ssh://"))
+    return f"git@github.com:{repo}.git" if ssh else f"https://github.com/{repo}.git"
+
+
+def push(dest: Path, repo: str) -> None:
+    """Point origin of the clone at dest to repo, then push all branches and tags."""
+    url = remote_url(dest, repo)
+    _git(dest, "remote", "set-url" if origin_url(dest) is not None else "add", "origin", url)
+    _git(dest, "push", "-u", "origin", "--all")
+    _git(dest, "push", "origin", "--tags")

@@ -1,6 +1,7 @@
 """Command-line entry point."""
 
 import argparse
+import shutil
 import sys
 import tarfile
 from datetime import UTC, datetime
@@ -53,23 +54,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def ask(question: str) -> bool:
-    """Return True on yes and False on no. Raise Canceled on c (cancel) or Ctrl+C."""
-    print(f"{question} [y/N/c] ", end="", file=sys.stderr, flush=True)
+def prompt(question: str, default: str, canceled: str = "nothing was archived") -> str:
+    """Return the answer, or default on an empty line. Raise Canceled on c (cancel) or Ctrl+C."""
+    print(f"{question} ", end="", file=sys.stderr, flush=True)
     try:
-        answer = sys.stdin.readline().strip().lower()
+        answer = sys.stdin.readline().strip()
     except KeyboardInterrupt:
         print(file=sys.stderr)
-        raise Canceled("nothing was archived") from None
-    if answer in ("c", "cancel"):
-        raise Canceled("nothing was archived")
-    return answer in ("y", "yes")
+        raise Canceled(canceled) from None
+    if answer.lower() in ("c", "cancel"):
+        raise Canceled(canceled)
+    return answer or default
+
+
+def ask(question: str, canceled: str = "nothing was archived") -> bool:
+    """Return True on yes and False on no. Raise Canceled on c (cancel) or Ctrl+C."""
+    return prompt(f"{question} [y/N/c]", "", canceled).lower() in ("y", "yes")
 
 
 def confirm_project(folder: str, archive_dir: Path) -> str | None:
     """Ask if the bender project of the folder must be marked archived. Return its slug on a Yes answer."""
     src = archiver.validate_source(folder, archive_dir)
-    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+    if not interactive():
         return None
     slug = bender.detect(src)
     if slug is None:
@@ -117,7 +123,7 @@ def archive_project(slug: str, rec: dict, archive_dir: Path) -> None:
 def confirm_repo(folder: str, archive_dir: Path) -> str | None:
     """Ask if the GitHub repo of the folder must be archived too. Return "owner/repo" on a Yes answer."""
     src = archiver.validate_source(folder, archive_dir)
-    if not (sys.stdin.isatty() and sys.stderr.isatty()):
+    if not interactive():
         return None
     repo = github.detect(src)
     if repo is None:
@@ -150,6 +156,84 @@ def archive_repo(repo: str, rec: dict, archive_dir: Path) -> None:
     print(f"archived GitHub repo {repo}")
 
 
+def interactive() -> bool:
+    return sys.stdin.isatty() and sys.stderr.isatty()
+
+
+def ask_restore_dir(cfg: config.Config, archive_id: str) -> str | None:
+    """Ask the folder to restore into. Return None for the original parent folder."""
+    parent = str(Path(restore.find(cfg.archive_dir, archive_id)["source_path"]).parent)
+    answer = prompt(f"Restore into folder [{parent}]:", parent, "nothing was restored")
+    return None if answer == parent else answer
+
+
+def github_step(action: str, dest: Path, step):
+    try:
+        return step()
+    except KeyboardInterrupt as e:
+        raise Canceled(f"restored to {dest}, but {action} was stopped") from e
+    except GitHubError as e:
+        raise GitHubError(f"restored to {dest} but {action} failed: {e}") from e
+
+
+def record_repo_event(archive_dir: Path, event: str, archive_id: str, repo: str, **extra: str) -> None:
+    try:
+        history.append(archive_dir, {"event": event, "id": archive_id, "timestamp": archiver.iso(datetime.now(UTC)),
+                                     "repo": repo, **extra})
+    except OSError as e:
+        raise GitHubError(f"GitHub repo {repo} is changed but the history append failed: {e}") from e
+
+
+def restore_repo(archive_id: str, dest: Path, archive_dir: Path) -> None:
+    """Unarchive the GitHub repo of a restored archive, or create one and push the restored clone."""
+    canceled = f"restored to {dest}; GitHub was not changed"
+    repo = history.repo_for(archive_dir, archive_id) or github.detect(dest)
+    is_clone = (dest / ".git").is_dir()
+    if repo is None:
+        if not is_clone or github.origin_url(dest) is not None:
+            return
+        if shutil.which("gh") is None:
+            print(f"arc: note: {dest} is a git clone without origin, but gh is not installed; "
+                  "not creating a GitHub repo", file=sys.stderr)
+            return
+    else:
+        state, reason = github.status(repo)
+        notes = {"error": f"GitHub repo {repo} found, but {reason}; not changing it",
+                 "active": f"GitHub repo {repo} is not archived",
+                 "no-admin": f"GitHub repo {repo} is archived, but you have no admin permission to unarchive it",
+                 "missing": f"GitHub repo {repo} does not exist"}
+        if state == "archived":
+            if ask(f"Unarchive GitHub repo {repo}?", canceled):
+                github_step(f"unarchiving GitHub repo {repo}", dest, lambda: github.unarchive(repo))
+                record_repo_event(archive_dir, "repo_unarchived", archive_id, repo)
+                print(f"unarchived GitHub repo {repo}")
+            return
+        print(f"arc: note: {notes[state]}", file=sys.stderr)
+        if state != "missing" or not is_clone:
+            return
+    if shutil.which("git") is None:
+        print(f"arc: note: git is not installed; not creating a GitHub repo for {dest}", file=sys.stderr)
+        return
+    if not ask(f"Create a GitHub repo for {dest} and push it?", canceled):
+        return
+    default = repo or f"{github_step('reading the gh login', dest, github.login)}/{dest.name}"
+    while not github.valid_name(name := prompt(f"GitHub repo [{default}]:", default, canceled)):
+        print("arc: the name must be owner/name", file=sys.stderr)
+    while (visibility := prompt("Visibility (private/public) [private]:", "private", canceled).lower()) \
+            not in ("private", "public"):
+        print("arc: the visibility must be private or public", file=sys.stderr)
+    github_step(f"creating GitHub repo {name}", dest, lambda: github.create(name, visibility))
+    record_repo_event(archive_dir, "repo_created", archive_id, name, visibility=visibility)
+    try:
+        github.push(dest, name)
+    except (GitHubError, KeyboardInterrupt) as e:
+        again = f"git -C {dest} push -u origin --all && git -C {dest} push origin --tags"
+        if isinstance(e, KeyboardInterrupt):
+            raise Canceled(f"created GitHub repo {name}, but the push was stopped; to push again, run: {again}") from e
+        raise GitHubError(f"created GitHub repo {name}, but the push failed: {e}; to push again, run: {again}") from e
+    print(f"created GitHub repo {name}")
+
+
 def run(args: argparse.Namespace, progress: Progress) -> None:
     if args.command == "update":
         print(update.update(force=args.force))
@@ -172,8 +256,11 @@ def run(args: argparse.Namespace, progress: Progress) -> None:
         for r in rows:
             print(format_row(r))
     elif args.command == "restore":
-        dest = restore.restore(cfg, args.id, to=args.to, force=args.force, progress=progress)
-        print(f"restored to {dest}")
+        to = args.to if args.to is not None or not interactive() else ask_restore_dir(cfg, args.id)
+        dest = restore.restore(cfg, args.id, to=to, force=args.force, progress=progress)
+        print(f"restored to {dest}", flush=True)
+        if interactive():
+            restore_repo(args.id, dest, cfg.archive_dir)
 
 
 def main(argv: list[str] | None = None) -> int:
