@@ -181,8 +181,10 @@ class CliTests(TempEnvCase):
         (src / ".bender" / "project.yaml").write_text(f"slug: {slug}\n")
         return src
 
-    def run_bender(self, *argv, answer="y\n", reason=None, warnings=(), error=None):
+    def run_bender(self, *argv, answer="y\n", reason=None, warnings=(), error=None,
+                   resources=("github  acme/proj  https://github.com/acme/proj",), show_error=None):
         with mock.patch("arc.bender.check", return_value=reason), \
+                mock.patch("arc.bender.resources", return_value=list(resources), side_effect=show_error), \
                 mock.patch("arc.bender.archive", return_value=list(warnings), side_effect=error) as archive:
             code, out, err, _, gh_archive = self.run_tty(*argv, answer=answer)
         return code, out, err, archive, gh_archive
@@ -191,7 +193,10 @@ class CliTests(TempEnvCase):
         src = self.make_project()
         code, out, err, archive, gh_archive = self.run_bender("add", str(src), "--delete", warnings=["no Jira"])
         self.assertEqual(code, 0)
-        self.assertTrue(err.startswith("Archive bender project acme-proj as well (its GitHub repo, Drive and Jira too)? [y/N] "))
+        self.assertTrue(err.startswith(
+            "bender project acme-proj has these resources:\n"
+            "  github  acme/proj  https://github.com/acme/proj\n"
+            "Archive bender project acme-proj and these resources as well? [y/N] "))
         self.assertNotIn("Archive GitHub repo", err)
         self.assertIn("arc: warning: bender: no Jira", err)
         gh_archive.assert_not_called()
@@ -219,6 +224,22 @@ class CliTests(TempEnvCase):
         self.assertEqual(code, 0)
         self.assertIn("arc: note: bender project acme-proj found, but bender is not installed; not archiving it\n", err)
         archive.assert_not_called()
+
+    def test_project_no_resources(self):
+        code, _, err, archive, _ = self.run_bender("add", str(self.make_project()), resources=())
+        self.assertEqual(code, 0)
+        self.assertIn("bender project acme-proj has these resources:\n  (none)\n", err)
+        archive.assert_called_once()
+
+    def test_project_show_fails(self):
+        code, _, err, archive, gh_archive = self.run_bender("add", str(self.make_project()), answer="y\n",
+                                                            show_error=BenderError("git pull failed"))
+        self.assertEqual(code, 0)
+        self.assertIn("arc: note: bender project acme-proj found, but bender could not show it (git pull failed); "
+                      "not archiving it\n", err)
+        self.assertNotIn("Archive bender project", err)
+        archive.assert_not_called()
+        gh_archive.assert_called_once_with("acme/proj")
 
     def test_project_not_interactive(self):
         with mock.patch("arc.bender.archive") as archive:

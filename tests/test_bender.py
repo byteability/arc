@@ -1,3 +1,4 @@
+import json
 import subprocess
 import tempfile
 import unittest
@@ -24,6 +25,37 @@ class DetectTests(unittest.TestCase):
         self.assertIsNone(bender.detect(Path(tempfile.mkdtemp())))
         self.assertIsNone(bender.detect(self.marker("name: x\n")))
         self.assertIsNone(bender.detect(self.marker("slug: \n")))
+
+
+class ResourcesTests(unittest.TestCase):
+    def run_resources(self, stdout="", returncode=0, stderr=""):
+        result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+        with mock.patch("arc.bender.subprocess.run", return_value=result) as run:
+            lines = bender.resources("acme")
+        self.assertEqual(run.call_args.args[0], ["bender", "project", "show", "acme", "--json"])
+        return lines
+
+    def test_lines(self):
+        stdout = json.dumps({"resources": {
+            "github": {"owner": "acme", "repo": "proj", "url": "https://github.com/acme/proj"},
+            "drive": {"name": "Acme Proj", "url": "https://drive.google.com/x"},
+            "jira": {"key": "ACME", "url": "https://acme.atlassian.net/browse/ACME"},
+            "openspec": {"tools": ["claude"]},
+        }})
+        self.assertEqual(self.run_resources(stdout), [
+            "github  acme/proj  https://github.com/acme/proj",
+            "drive  Acme Proj  https://drive.google.com/x",
+            "jira  ACME  https://acme.atlassian.net/browse/ACME",
+            "openspec",
+        ])
+        self.assertEqual(self.run_resources('{"resources": {}}'), [])
+
+    def test_failure(self):
+        with self.assertRaisesRegex(BenderError, "git pull failed"):
+            self.run_resources(returncode=1, stderr="error: git pull failed\n")
+        for stdout in ("", "[]", '{"resources": []}', '{"resources": {"github": 1}}'):
+            with self.subTest(stdout=stdout), self.assertRaisesRegex(BenderError, "no resource list"):
+                self.run_resources(stdout)
 
 
 class ArchiveTests(unittest.TestCase):
