@@ -1,4 +1,6 @@
+import shutil
 import subprocess
+import unittest
 from unittest import mock
 
 from arc import github
@@ -106,3 +108,100 @@ class GhTests(TempEnvCase):
             with self.subTest(text=text), mock.patch("arc.github.subprocess.run", **kwargs):
                 with self.assertRaisesRegex(GitHubError, text):
                     github.archive("acme/proj")
+
+
+class RestoreGhTests(TempEnvCase):
+    def status(self, result=None, which="/usr/bin/gh"):
+        with mock.patch("arc.github.shutil.which", return_value=which), \
+                mock.patch("arc.github.subprocess.run", return_value=result):
+            return github.status("acme/proj")
+
+    def test_status_states(self):
+        for stdout, state in (('{"isArchived": true, "viewerCanAdminister": true}', "archived"),
+                              ('{"isArchived": true, "viewerCanAdminister": false}', "no-admin"),
+                              ('{"isArchived": false, "viewerCanAdminister": false}', "active"),
+                              ('{"isArchived": false, "viewerCanAdminister": true}', "active")):
+            with self.subTest(state=state):
+                self.assertEqual(self.status(done(stdout=stdout)), (state, None))
+
+    def test_status_missing(self):
+        stderr = "GraphQL: Could not resolve to a Repository with the name 'acme/proj'. (repository)\n"
+        self.assertEqual(self.status(done(1, stderr=stderr)), ("missing", None))
+
+    def test_status_errors(self):
+        self.assertEqual(self.status(which=None), ("error", "gh is not installed"))
+        state, reason = self.status(done(1, stderr="error connecting to api.github.com\n"))
+        self.assertEqual(state, "error")
+        self.assertIn("error connecting", reason)
+        self.assertEqual(self.status(done(stdout="not json"))[0], "error")
+
+    def test_gh_commands(self):
+        for call, args, timeout in ((lambda: github.unarchive("acme/proj"), ["repo", "unarchive", "acme/proj", "--yes"], 30),
+                                    (lambda: github.create("acme/proj", "private"), ["repo", "create", "acme/proj", "--private"], 30),
+                                    (lambda: github.create("acme/proj", "public"), ["repo", "create", "acme/proj", "--public"], 30),
+                                    (github.login, ["api", "user", "--jq", ".login"], 10)):
+            with self.subTest(args=args), mock.patch("arc.github.subprocess.run", return_value=done(stdout="octo\n")) as run:
+                call()
+                self.assertEqual(run.call_args.args[0], ["gh", *args])
+                self.assertEqual(run.call_args.kwargs["timeout"], timeout)
+        with mock.patch("arc.github.subprocess.run", return_value=done(stdout="octo\n")):
+            self.assertEqual(github.login(), "octo")
+
+    def test_valid_name(self):
+        for name in ("acme/proj", "a-1/p.r_o-j"):
+            self.assertTrue(github.valid_name(name), name)
+        for name in ("proj", "acme/", "/proj", "acme/proj/x", "-acme/proj", "acme/..", "acme/pr oj", ""):
+            self.assertFalse(github.valid_name(name), name)
+
+    def clone(self, url=None):
+        self.count = getattr(self, "count", 0) + 1
+        src = self.make_source(f"proj{self.count}")
+        (src / ".git").mkdir()
+        (src / ".git" / "config").write_text(f'[remote "origin"]\n\turl = {url}\n' if url else "[core]\n")
+        return src
+
+    def test_remote_url_follows_old_origin(self):
+        self.assertEqual(github.remote_url(self.clone("git@github.com:acme/old.git"), "acme/new"),
+                         "git@github.com:acme/new.git")
+        self.assertEqual(github.remote_url(self.clone("https://github.com/acme/old.git"), "acme/new"),
+                         "https://github.com/acme/new.git")
+
+    def test_remote_url_without_origin_uses_gh_protocol(self):
+        src = self.clone()
+        for result, url in ((done(stdout="ssh\n"), "git@github.com:acme/new.git"),
+                            (done(stdout="https\n"), "https://github.com/acme/new.git"),
+                            (done(1), "https://github.com/acme/new.git")):
+            with self.subTest(url=url), mock.patch("arc.github.subprocess.run", return_value=result):
+                self.assertEqual(github.remote_url(src, "acme/new"), url)
+
+    def test_push_commands(self):
+        for origin, verb in (("git@github.com:acme/old.git", "set-url"), (None, "add")):
+            src = self.clone(origin)
+            with self.subTest(verb=verb), \
+                    mock.patch("arc.github.subprocess.run", return_value=done(stdout="ssh\n")) as run:
+                github.push(src, "acme/new")
+            git_calls = [c.args[0][3:] for c in run.call_args_list if c.args[0][0] == "git"]
+            self.assertEqual(git_calls, [["remote", verb, "origin", "git@github.com:acme/new.git"],
+                                         ["push", "-u", "origin", "--all"], ["push", "origin", "--tags"]])
+
+    def test_push_failure(self):
+        with mock.patch("arc.github.subprocess.run", return_value=done(1, stderr="hint\nfatal: no access\n")):
+            with self.assertRaisesRegex(GitHubError, "fatal: no access"):
+                github.push(self.clone("git@github.com:acme/old.git"), "acme/new")
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_push_all_branches_and_tags_with_real_git(self):
+        src, bare = self.make_source(), self.root / "bare.git"
+        git = lambda *a, cwd=src: subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+        git("init", "-q", "--bare", str(bare), cwd=self.root)
+        git("init", "-q", "-b", "main")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+        git("branch", "dev")
+        git("tag", "v1")
+        git("remote", "add", "origin", "git@github.com:acme/old.git")
+        with mock.patch("arc.github.remote_url", return_value=str(bare)):
+            github.push(src, "acme/new")
+        refs = subprocess.run(["git", "for-each-ref", "--format=%(refname)"], cwd=bare, capture_output=True,
+                              text=True, check=True).stdout.split()
+        self.assertEqual(sorted(refs), ["refs/heads/dev", "refs/heads/main", "refs/tags/v1"])
+        self.assertEqual(github.origin_url(src), str(bare))

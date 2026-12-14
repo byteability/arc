@@ -65,3 +65,12 @@ def search(archive_dir: Path, term: str) -> list[dict]:
         r for r in archives(archive_dir)
         if term in str(r.get("source_path", "")).casefold() or term in str(r.get("id", "")).casefold()
     ]
+
+
+def repo_for(archive_dir: Path, archive_id: str) -> str | None:
+    """Return the repo of the last repo_archived event for the archive id, or None."""
+    repo = None
+    for record in read(archive_dir):
+        if record.get("event") == "repo_archived" and record.get("id") == archive_id and record.get("repo"):
+            repo = record["repo"]
+    return repo

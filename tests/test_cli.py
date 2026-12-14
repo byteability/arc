@@ -334,3 +334,223 @@ class CliTests(TempEnvCase):
         self.assertEqual(cli.human_size(500), "500 B")
         self.assertEqual(cli.human_size(1536), "1.5 KB")
         self.assertEqual(cli.human_size(5 * 1024**3), "5.0 GB")
+
+
+class RestoreTtyTests(TempEnvCase):
+    """arc restore on fake terminals, with gh and git mocked."""
+
+    run_cli, events = CliTests.run_cli, CliTests.events
+
+    def setUp(self):
+        super().setUp()
+        os.environ["ARCHIVE_DIR"] = str(self.archive_dir)
+
+    def archived(self, clone=True, repo="acme/proj", origin="git@github.com:acme/proj.git", name="proj"):
+        src = self.make_source(name)
+        if clone:
+            (src / ".git").mkdir()
+            (src / ".git" / "config").write_text(f'[remote "origin"]\n\turl = {origin}\n' if origin else "[core]\n")
+        code, out, _ = self.run_cli("add", str(src), "--delete")
+        self.assertEqual(code, 0)
+        archive_id = out.split()[0]
+        if repo:
+            history.append(self.archive_dir, {"event": "repo_archived", "id": archive_id, "repo": repo})
+        return src, archive_id
+
+    def restore(self, *argv, answer="\n", state=("archived", None), which="/usr/bin/tool", login="octo",
+                unarchive=None, create=None, push=None, stdin_tty=True):
+        out, err = io.StringIO(), FakeTTY()
+        stdin = FakeTTY(answer) if stdin_tty else io.StringIO(answer)
+        self.gh = {}
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch("sys.stdin", stdin), \
+                mock.patch("arc.cli.shutil.which", return_value=which), \
+                mock.patch("arc.github.status", return_value=state) as self.gh["status"], \
+                mock.patch("arc.github.unarchive", side_effect=unarchive) as self.gh["unarchive"], \
+                mock.patch("arc.github.login", return_value=login) as self.gh["login"], \
+                mock.patch("arc.github.create", side_effect=create) as self.gh["create"], \
+                mock.patch("arc.github.push", side_effect=push) as self.gh["push"]:
+            code = cli.main(["restore", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def restore_events(self):
+        return [e for e in self.events() if e[0] not in ("add", "repo_archived")]
+
+    # restore folder prompt
+
+    def test_folder_default(self):
+        src, archive_id = self.archived(clone=False, repo=None)
+        code, out, err = self.restore(archive_id, answer="\n")
+        self.assertEqual(code, 0)
+        self.assertTrue(err.startswith(f"Restore into folder [{src.parent}]: "))
+        self.assertEqual(out, f"restored to {src}\n")
+        self.assertTrue((src / "a.txt").exists())
+
+    def test_folder_other_with_tilde(self):
+        src, archive_id = self.archived(clone=False, repo=None)
+        code, out, _ = self.restore(archive_id, answer="~/r\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(out, f"restored to {self.home / 'r' / 'proj'}\n")
+        self.assertFalse(src.exists())
+
+    def test_folder_flag_skips_prompt(self):
+        _, archive_id = self.archived(clone=False, repo=None)
+        code, out, err = self.restore(archive_id, "--to", str(self.root / "r"), answer="")
+        self.assertEqual(code, 0)
+        self.assertNotIn("Restore into folder", err)
+        self.assertEqual(out, f"restored to {self.root / 'r' / 'proj'}\n")
+
+    def test_folder_cancel(self):
+        src, archive_id = self.archived()
+        code, out, err = self.restore(archive_id, answer="c\n")
+        self.assertEqual((code, out), (130, ""))
+        self.assertTrue(err.endswith("arc: user canceled: nothing was restored\n"))
+        self.assertFalse(src.exists())
+        self.assertEqual(self.restore_events(), [])
+
+    def test_folder_unknown_id(self):
+        code, _, err = self.restore("nope-20261110T101530Z")
+        self.assertEqual(code, 1)
+        self.assertNotIn("Restore into folder", err)
+
+    def test_not_interactive(self):
+        src, archive_id = self.archived()
+        code, out, err = self.restore(archive_id, answer="y\n", stdin_tty=False)
+        self.assertEqual((code, out), (0, f"restored to {src}\n"))
+        self.assertNotIn("Restore into folder", err)
+        self.assertNotIn("GitHub", err)
+        for m in self.gh.values():
+            m.assert_not_called()
+        self.assertEqual(self.restore_events(), [("restore", None)])
+
+    # unarchive
+
+    def test_unarchive_yes(self):
+        src, archive_id = self.archived(origin="git@github.com:acme/renamed.git")
+        code, out, err = self.restore(archive_id, answer="\ny\n")
+        self.assertEqual(code, 0)
+        self.assertIn("Unarchive GitHub repo acme/proj? [y/N/c] ", err)
+        self.gh["status"].assert_called_once_with("acme/proj")
+        self.gh["unarchive"].assert_called_once_with("acme/proj")
+        self.assertEqual(out.splitlines(), [f"restored to {src}", "unarchived GitHub repo acme/proj"])
+        self.assertEqual(self.restore_events(), [("restore", None), ("repo_unarchived", "acme/proj")])
+
+    def test_unarchive_default_no(self):
+        _, archive_id = self.archived()
+        code, out, _ = self.restore(archive_id, answer="\n\n")
+        self.assertEqual(code, 0)
+        self.gh["unarchive"].assert_not_called()
+        self.assertEqual(self.restore_events(), [("restore", None)])
+
+    def test_repo_from_restored_clone(self):
+        _, archive_id = self.archived(repo=None)
+        self.restore(archive_id, answer="\n\n")
+        self.gh["status"].assert_called_once_with("acme/proj")
+
+    def test_notes(self):
+        for i, (state, text) in enumerate(((("active", None), "GitHub repo acme/proj is not archived"),
+                                           (("no-admin", None), "no admin permission"),
+                                           (("error", "gh is not installed"), "gh is not installed"))):
+            with self.subTest(state=state):
+                _, archive_id = self.archived(name=f"p{i}")
+                code, out, err = self.restore(archive_id, "--to", str(self.root / f"r{i}"), state=state)
+                self.assertEqual((code, out.count("\n")), (0, 1))
+                self.assertIn(f"arc: note: ", err)
+                self.assertIn(text, err)
+                self.assertNotIn("[y/N/c]", err)
+                self.gh["unarchive"].assert_not_called()
+                self.gh["create"].assert_not_called()
+
+    def test_unarchive_fails(self):
+        src, archive_id = self.archived()
+        code, out, err = self.restore(archive_id, answer="\ny\n", unarchive=GitHubError("HTTP 403"))
+        self.assertEqual(code, 1)
+        self.assertIn(f"arc: error: restored to {src} but unarchiving GitHub repo acme/proj failed: HTTP 403", err)
+        self.assertTrue((src / "a.txt").exists())
+        self.assertEqual(self.restore_events(), [("restore", None)])
+
+    def test_ctrl_c_at_unarchive_prompt(self):
+        src, archive_id = self.archived()
+        with mock.patch.object(FakeTTY, "readline", side_effect=["\n", KeyboardInterrupt]):
+            code, _, err = self.restore(archive_id)
+        self.assertEqual(code, 130)
+        self.assertTrue(err.endswith(f"arc: user canceled: restored to {src}; GitHub was not changed\n"))
+        self.assertTrue((src / "a.txt").exists())
+        self.gh["unarchive"].assert_not_called()
+
+    # create
+
+    def test_create_deleted_repo_defaults(self):
+        src, archive_id = self.archived()
+        code, out, err = self.restore(archive_id, answer="\ny\n\n\n", state=("missing", None))
+        self.assertEqual(code, 0)
+        self.assertIn("arc: note: GitHub repo acme/proj does not exist\n", err)
+        self.assertIn(f"Create a GitHub repo for {src} and push it? [y/N/c] GitHub repo [acme/proj]: "
+                      "Visibility (private/public) [private]: ", err)
+        self.gh["create"].assert_called_once_with("acme/proj", "private")
+        self.gh["push"].assert_called_once_with(src, "acme/proj")
+        self.gh["login"].assert_not_called()
+        self.assertEqual(out.splitlines()[-1], "created GitHub repo acme/proj")
+        self.assertEqual(self.restore_events(), [("restore", None), ("repo_created", "acme/proj")])
+        self.assertEqual(list(history.read(self.archive_dir))[-1]["visibility"], "private")
+
+    def test_create_clone_without_origin(self):
+        src, archive_id = self.archived(repo=None, origin=None)
+        code, out, err = self.restore(archive_id, answer="\ny\nproj\nacme/new\nsecret\nPublic\n")
+        self.assertEqual(code, 0)
+        self.gh["status"].assert_not_called()
+        self.assertIn("GitHub repo [octo/proj]: arc: the name must be owner/name\n", err)
+        self.assertIn("arc: the visibility must be private or public\n", err)
+        self.gh["create"].assert_called_once_with("acme/new", "public")
+        self.assertEqual(out.splitlines()[-1], "created GitHub repo acme/new")
+
+    def test_create_no_answer(self):
+        _, archive_id = self.archived(repo=None, origin=None)
+        code, _, _ = self.restore(archive_id, answer="\n\n")
+        self.assertEqual(code, 0)
+        self.gh["create"].assert_not_called()
+        self.gh["push"].assert_not_called()
+
+    def test_create_cancel_at_visibility(self):
+        src, archive_id = self.archived()
+        code, _, err = self.restore(archive_id, answer="\ny\n\ncancel\n", state=("missing", None))
+        self.assertEqual(code, 130)
+        self.assertTrue(err.endswith(f"arc: user canceled: restored to {src}; GitHub was not changed\n"))
+        self.gh["create"].assert_not_called()
+
+    def test_no_create_prompt(self):
+        cases = (({"clone": False}, ("missing", None), "/usr/bin/tool", "does not exist"),
+                 ({}, ("missing", None), None, "git is not installed"),
+                 ({"repo": None, "origin": None}, None, None, "gh is not installed"),
+                 ({"repo": None, "origin": "git@gitlab.com:acme/proj.git"}, None, "/usr/bin/tool", None))
+        for i, (kwargs, state, which, text) in enumerate(cases):
+            with self.subTest(text=text):
+                _, archive_id = self.archived(**kwargs, name=f"p{i}")
+                code, _, err = self.restore(archive_id, "--to", str(self.root / f"r{i}"), answer="y\n",
+                                            state=state, which=which)
+                self.assertEqual(code, 0)
+                self.assertNotIn("[y/N/c]", err)
+                if text:
+                    self.assertIn(text, err)
+                else:
+                    self.assertNotIn("arc:", err)
+                    self.gh["status"].assert_not_called()
+                self.gh["create"].assert_not_called()
+
+    def test_create_fails(self):
+        src, archive_id = self.archived()
+        code, _, err = self.restore(archive_id, answer="\ny\n\n\n", state=("missing", None),
+                                    create=GitHubError("name already exists"))
+        self.assertEqual(code, 1)
+        self.assertIn(f"arc: error: restored to {src} but creating GitHub repo acme/proj failed: name already exists",
+                      err)
+        self.gh["push"].assert_not_called()
+        self.assertEqual(self.restore_events(), [("restore", None)])
+
+    def test_push_fails(self):
+        src, archive_id = self.archived()
+        code, _, err = self.restore(archive_id, answer="\ny\n\n\n", state=("missing", None),
+                                    push=GitHubError("Permission denied"))
+        self.assertEqual(code, 1)
+        self.assertIn("arc: error: created GitHub repo acme/proj, but the push failed: Permission denied; "
+                      f"to push again, run: git -C {src} push -u origin --all", err)
+        self.assertEqual(self.restore_events(), [("restore", None), ("repo_created", "acme/proj")])

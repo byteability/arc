@@ -18,12 +18,13 @@ Errors go to stderr as `arc: error: <message>`. See [Troubleshooting](troublesho
 
 ### Cancel
 
-Press Ctrl+C at any time, or answer `c` to an `arc add` question. arc stops without an error and prints `arc: user canceled` on stderr. When something is incomplete, arc says what, for example `arc: user canceled: nothing was archived`.
+Press Ctrl+C at any time, or answer `c` to an `arc add` or `arc restore` question. arc stops without an error and prints `arc: user canceled` on stderr. When something is incomplete, arc says what, for example `arc: user canceled: nothing was archived`.
 
 - Before the archive is moved into place, arc removes the partial file, so nothing is archived.
 - During the source deletion (`--delete`), the archive is complete and recorded, but the source is only partly deleted. arc appends a `delete_failed` event.
 - During the bender or GitHub step, the local archive is complete and recorded. Check the project or the repo.
 - During `arc restore`, the target folder is only partly restored. Run the restore again with `--force`.
+- During the GitHub step of `arc restore`, the folder is restored and recorded. arc says if GitHub was changed.
 
 ## Global options
 
@@ -157,6 +158,14 @@ arc restore ID [--to DIR] [--force] [--archive-dir DIR]
 
 Restores the archive `ID` (as shown by `list`/`search`). By default it goes back to its original location: the folder's original parent directory, under its original name. arc checks the archive's sha256 against the history before extracting anything.
 
+On a terminal, without `--to`, arc first asks for the folder to restore into:
+
+```
+Restore into folder [/Users/me/work]:
+```
+
+Press Enter to keep the original location. Type another folder to use it as `--to` (`~` is expanded). Type `c` to cancel; nothing is restored. Scripts and pipes get no question.
+
 | Option | Effect |
 |---|---|
 | `--to DIR` | restore into `DIR` instead; the folder is created as `DIR/<original folder name>`, and `DIR` is created if needed |
@@ -171,6 +180,29 @@ restored to /tmp/check/proj
 ```
 
 Every restore is recorded in the history as a `restore` event.
+
+### GitHub repo of the archive
+
+On a terminal, after the restore is recorded, arc looks for the GitHub repo of the archive. It uses the repo from the `repo_archived` event of `ID`, which `arc add` wrote when it archived the repo. If there is no such event, it uses the `origin` remote of the restored folder, with the same rules as [`arc add`](#github-repo-of-the-folder). Then arc checks the repo with `gh repo view`:
+
+- **The repo is archived**, and your account has admin permission on it. arc asks `Unarchive GitHub repo acme/proj? [y/N/c]`. After a yes, it runs `gh repo unarchive acme/proj --yes` and prints `unarchived GitHub repo acme/proj`.
+- **The repo does not exist** on GitHub (for example, it was deleted), and the restored folder is a git clone. arc prints a note and asks if it must create a new repo (see below).
+- **The restored folder is a git clone without an `origin` remote.** arc asks if it must create a new repo.
+- In all other cases (the repo is not archived, you have no admin permission, `gh` is not installed or fails) arc prints an `arc: note:` line with the reason and changes nothing.
+
+To create a repo, arc asks three questions:
+
+```
+Create a GitHub repo for /Users/me/work/proj and push it? [y/N/c] y
+GitHub repo [acme/proj]:
+Visibility (private/public) [private]:
+```
+
+The default name is the old repo. Without an old repo, it is `<your gh login>/<folder name>`. The name must be `owner/name`; arc asks again for an invalid name or visibility. arc then runs `gh repo create acme/proj --private` (or `--public`), points the `origin` remote of the restored folder at the new repo, and pushes all branches and tags with `git push -u origin --all` and `git push origin --tags`. The remote URL uses SSH if the old `origin` used SSH, else HTTPS; without an old `origin`, it follows `gh config get git_protocol`. arc prints `created GitHub repo acme/proj`. This step needs `git` on `PATH`.
+
+Type `c` at any of these questions to stop. The folder stays restored and GitHub is not changed. If a `gh` or `git` command fails, arc exits with status 1 and the folder stays restored. If the push fails, the repo exists and arc prints the command to push again.
+
+arc stores no GitHub token. It uses the account that `gh` and `git` are set up with.
 
 ## arc update
 

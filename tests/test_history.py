@@ -72,3 +72,14 @@ class HistoryTests(TempEnvCase):
                          ["ClientX-20261110T101530Z"])
         self.assertEqual([r["id"] for r in history.search(self.archive_dir, "OTHER-1")], ["other-1"])
         self.assertEqual(history.search(self.archive_dir, "zzz"), [])
+
+
+class RepoForTests(TempEnvCase):
+    def test_last_repo_archived_event_of_the_id(self):
+        for record in ({"event": "repo_archived", "id": "a", "repo": "acme/old"},
+                       {"event": "repo_archived", "id": "b", "repo": "acme/other"},
+                       {"event": "repo_created", "id": "a", "repo": "acme/created"},
+                       {"event": "repo_archived", "id": "a", "repo": "acme/new"}):
+            history.append(self.archive_dir, record)
+        self.assertEqual(history.repo_for(self.archive_dir, "a"), "acme/new")
+        self.assertIsNone(history.repo_for(self.archive_dir, "c"))

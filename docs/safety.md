@@ -27,6 +27,8 @@ After a yes, arc archives the repo only after steps 1–6 succeeded. If the loca
 
 If GitHub refuses the request, arc exits with status 1. The local archive and its history record stay complete and usable.
 
+After `arc restore`, arc can unarchive the repo, or create a new repo and push the restored clone (see the [command reference](commands.md#github-repo-of-the-archive)). The same rules apply: the default answer is no, a run that is not on a terminal is never asked, and GitHub changes only after the folder is restored and recorded. A new repo is private unless you type `public`. If a GitHub step fails, the restored folder stays as it is.
+
 ## `ARCHIVE_DIR` is never created
 
 If `ARCHIVE_DIR` doesn't exist, every command except `update` stops with exit code 2. This is deliberate. If your archive disk isn't mounted, its mount point usually doesn't exist (or is a plain folder on the internal disk), and creating it would silently fill your internal disk. arc only creates its own `.tmp` folder inside an existing `ARCHIVE_DIR`.
