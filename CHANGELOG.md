@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/byteability/arc/compare/v0.8.0...v0.8.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* stop cleanly on Ctrl+C and add a cancel answer ([#40](https://github.com/byteability/arc/issues/40)) ([f1ad9b3](https://github.com/byteability/arc/commit/f1ad9b3f64f80d608095fe7700e1ee7547d9e788))
+
 ## [0.8.0](https://github.com/byteability/arc/compare/v0.7.0...v0.8.0) (2026-12-14)
 
 
