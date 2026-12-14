@@ -23,6 +23,10 @@ class ArchiveError(Exception):
     pass
 
 
+class Canceled(Exception):
+    """The user stopped arc (Ctrl+C or the cancel answer). The message tells what is incomplete."""
+
+
 def sha256_file(path: Path, progress: Progress | None = None) -> str:
     progress = progress or Progress(enabled=False)
     progress.phase("checksum", path.stat().st_size)
@@ -184,12 +188,15 @@ def create(folder: str | Path, config: Config, delete: bool = False, now: dateti
     if delete:
         try:
             shutil.rmtree(src)
-        except OSError as e:
+        except (OSError, KeyboardInterrupt) as e:
+            canceled = isinstance(e, KeyboardInterrupt)
             history.append(archive_dir, {
                 "event": "delete_failed",
                 "id": archive_id,
                 "timestamp": iso(datetime.now(UTC)),
-                "error": str(e),
+                "error": "canceled by the user" if canceled else str(e),
             })
+            if canceled:
+                raise Canceled(f"archived to {final}, but the source is only partly deleted: {src}") from e
             raise ArchiveError(f"archived to {final} but deleting source failed: {e}") from e
     return record

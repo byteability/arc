@@ -14,6 +14,16 @@ Errors go to stderr as `arc: error: <message>`. See [Troubleshooting](troublesho
 | `0` | success |
 | `1` | the operation failed (archive, restore, update or file system error) |
 | `2` | usage or configuration error (unknown command or flag, `ARCHIVE_DIR` not set or missing, invalid `ZSTD_LEVEL`) |
+| `130` | you canceled: `c` at a question, or Ctrl+C |
+
+### Cancel
+
+Press Ctrl+C at any time, or answer `c` to an `arc add` question. arc stops without an error and prints `arc: user canceled` on stderr. When something is incomplete, arc says what, for example `arc: user canceled: nothing was archived`.
+
+- Before the archive is moved into place, arc removes the partial file, so nothing is archived.
+- During the source deletion (`--delete`), the archive is complete and recorded, but the source is only partly deleted. arc appends a `delete_failed` event.
+- During the bender or GitHub step, the local archive is complete and recorded. Check the project or the repo.
+- During `arc restore`, the target folder is only partly restored. Run the restore again with `--force`.
 
 ## Global options
 
@@ -62,10 +72,10 @@ The archive id is the folder name plus the UTC time in seconds, so archiving the
 If `FOLDER` is a clone of a GitHub repo, `arc add` can also archive the repo on GitHub. Before compression starts, it asks:
 
 ```
-Archive GitHub repo acme/proj as well? [y/N]
+Archive GitHub repo acme/proj as well? [y/N/c]
 ```
 
-Type `y` or `yes` to accept. Any other answer, including Enter, means no. After the local archive is verified and recorded (and the source is deleted, with `--delete`), arc runs `gh repo archive acme/proj --yes` and prints `archived GitHub repo acme/proj`. The repo becomes read-only on GitHub. It is not deleted, and `gh repo unarchive acme/proj` reverses it.
+Type `y` or `yes` to accept. Type `c` to cancel the whole `arc add` (see [Cancel](#cancel)). Any other answer, including Enter, means no. After the local archive is verified and recorded (and the source is deleted, with `--delete`), arc runs `gh repo archive acme/proj --yes` and prints `archived GitHub repo acme/proj`. The repo becomes read-only on GitHub. It is not deleted, and `gh repo unarchive acme/proj` reverses it.
 
 arc asks only when all of these are true:
 
@@ -82,7 +92,7 @@ bender project acme-proj has these resources:
   github  acme/proj  https://github.com/acme/proj
   drive  Acme Proj  https://drive.google.com/drive/folders/...
   jira  ACME  https://acme.atlassian.net/browse/ACME
-Archive bender project acme-proj and these resources as well? [y/N]
+Archive bender project acme-proj and these resources as well? [y/N/c]
 ```
 
 A project with no resources shows `(none)`. If `bender project show` fails, arc prints an `arc: note:` line with the reason, does not ask the bender question, and asks the GitHub question as usual.

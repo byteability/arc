@@ -2,9 +2,10 @@ import io
 import shutil
 import tarfile
 from datetime import UTC, datetime
+from unittest import mock
 
 from arc import archiver, history, restore
-from arc.archiver import ArchiveError
+from arc.archiver import ArchiveError, Canceled
 from helpers import TempEnvCase
 
 NOW = datetime(2026, 11, 10, 10, 15, 30, tzinfo=UTC)
@@ -35,6 +36,13 @@ class RestoreTests(TempEnvCase):
         self.assertEqual(dest, self.root / "r" / "deep" / "proj")
         self.assertEqual((dest / "a.txt").read_text(), "hello")
         self.assertFalse(src.exists())
+
+    def test_interrupt_reports_partial_restore(self):
+        src = self.archive()
+        with mock.patch.object(tarfile.TarFile, "extractall", side_effect=KeyboardInterrupt):
+            with self.assertRaisesRegex(Canceled, f"{src} is only partly restored"):
+                restore.restore(self.config, AID)
+        self.assertEqual([r["event"] for r in history.read(self.archive_dir)], ["add"])
 
     def test_unknown_id(self):
         with self.assertRaisesRegex(ArchiveError, "no archive"):
