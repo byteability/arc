@@ -70,7 +70,16 @@ def confirm_project(folder: str, archive_dir: Path) -> str | None:
     if reason:
         print(f"arc: note: bender project {slug} found, but {reason}; not archiving it", file=sys.stderr)
         return None
-    return slug if ask(f"Archive bender project {slug} as well (its GitHub repo, Drive and Jira too)?") else None
+    try:
+        lines = bender.resources(slug)
+    except BenderError as e:
+        print(f"arc: note: bender project {slug} found, but bender could not show it ({e}); not archiving it",
+              file=sys.stderr)
+        return None
+    print(f"bender project {slug} has these resources:", file=sys.stderr)
+    for line in lines or ["(none)"]:
+        print(f"  {line}", file=sys.stderr)
+    return slug if ask(f"Archive bender project {slug} and these resources as well?") else None
 
 
 def archive_project(slug: str, rec: dict, archive_dir: Path) -> None:

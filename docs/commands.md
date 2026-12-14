@@ -75,11 +75,17 @@ arc asks only when all of these are true:
 
 ### Bender project of the folder
 
-If `FOLDER` has the marker `.bender/project.yaml` that [bender](https://github.com/byteability/bender) writes, `arc add` asks this question before the GitHub question:
+If `FOLDER` has the marker `.bender/project.yaml` that [bender](https://github.com/byteability/bender) writes, `arc add` gets the project's resources with `bender project show acme-proj --json`. It lists them, then asks this question before the GitHub question:
 
 ```
-Archive bender project acme-proj as well (its GitHub repo, Drive and Jira too)? [y/N]
+bender project acme-proj has these resources:
+  github  acme/proj  https://github.com/acme/proj
+  drive  Acme Proj  https://drive.google.com/drive/folders/...
+  jira  ACME  https://acme.atlassian.net/browse/ACME
+Archive bender project acme-proj and these resources as well? [y/N]
 ```
+
+A project with no resources shows `(none)`. If `bender project show` fails, arc prints an `arc: note:` line with the reason, does not ask the bender question, and asks the GitHub question as usual.
 
 After a yes, and after the local archive is verified and recorded (and the source is deleted, with `--delete`), arc runs:
 
