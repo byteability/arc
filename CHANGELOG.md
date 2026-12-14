@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/byteability/arc/compare/v0.7.0...v0.8.0) (2026-12-14)
+
+
+### Features
+
+* **add:** list the bender project resources before the archive question ([#38](https://github.com/byteability/arc/issues/38)) ([2b08adc](https://github.com/byteability/arc/commit/2b08adc4053b04adeb6654358aed61fbed09b4c2))
+
 ## [0.7.0](https://github.com/byteability/arc/compare/v0.6.0...v0.7.0) (2026-12-08)
 
 
