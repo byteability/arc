@@ -48,6 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id")
     p.add_argument("--to", help="restore into this directory instead of the original location")
     p.add_argument("--force", action="store_true", help="overwrite an existing target")
+    p.add_argument("--restore-repo", action=argparse.BooleanOptionalAction, default=None,
+                   help="unarchive or create the GitHub repo without questions (--no-restore-repo: skip that step)")
+    p.add_argument("--repo-name", metavar="OWNER/NAME", help="name of the repo that --restore-repo creates")
+    p.add_argument("--visibility", choices=("private", "public"),
+                   help="visibility of the repo that --restore-repo creates (default: private)")
 
     p = sub.add_parser("update", help="install the latest release")
     p.add_argument("--force", action="store_true", help="reinstall the latest release even if it can't be compared")
@@ -184,44 +189,67 @@ def record_repo_event(archive_dir: Path, event: str, archive_id: str, repo: str,
         raise GitHubError(f"GitHub repo {repo} is changed but the history append failed: {e}") from e
 
 
-def restore_repo(archive_id: str, dest: Path, archive_dir: Path) -> None:
-    """Unarchive the GitHub repo of a restored archive, or create one and push the restored clone."""
+def restore_repo(archive_id: str, dest: Path, archive_dir: Path, auto: bool = False,
+                 name: str | None = None, visibility: str | None = None) -> None:
+    """Unarchive the GitHub repo of a restored archive, or create one and push the restored clone.
+
+    With auto (--restore-repo), ask nothing: unarchive or create with name and visibility (or the defaults),
+    and raise GitHubError where the questions would stop with a note.
+    """
     canceled = f"restored to {dest}; GitHub was not changed"
+
+    def note(message: str) -> None:
+        print(f"arc: note: {message}", file=sys.stderr)
+
+    def stop(message: str, auto_detail: str = "") -> None:
+        if auto:
+            raise GitHubError(f"restored to {dest} but {message}{auto_detail}")
+        note(message)
+
     repo = history.repo_for(archive_dir, archive_id) or github.detect(dest)
     is_clone = (dest / ".git").is_dir()
     if repo is None:
         if not is_clone or github.origin_url(dest) is not None:
+            if auto:
+                stop(f"no GitHub repo was found and {dest} is not a git clone without origin")
             return
         if shutil.which("gh") is None:
-            print(f"arc: note: {dest} is a git clone without origin, but gh is not installed; "
-                  "not creating a GitHub repo", file=sys.stderr)
-            return
+            return stop(f"{dest} is a git clone without origin, but gh is not installed; not creating a GitHub repo")
     else:
         state, reason = github.status(repo)
-        notes = {"error": f"GitHub repo {repo} found, but {reason}; not changing it",
-                 "active": f"GitHub repo {repo} is not archived",
-                 "no-admin": f"GitHub repo {repo} is archived, but you have no admin permission to unarchive it",
-                 "missing": f"GitHub repo {repo} does not exist"}
         if state == "archived":
-            if ask(f"Unarchive GitHub repo {repo}?", canceled):
+            if auto or ask(f"Unarchive GitHub repo {repo}?", canceled):
                 github_step(f"unarchiving GitHub repo {repo}", dest, lambda: github.unarchive(repo))
                 record_repo_event(archive_dir, "repo_unarchived", archive_id, repo)
                 print(f"unarchived GitHub repo {repo}")
             return
-        print(f"arc: note: {notes[state]}", file=sys.stderr)
-        if state != "missing" or not is_clone:
-            return
+        if state == "active":
+            return note(f"GitHub repo {repo} is not archived")
+        if state == "error":
+            return stop(f"GitHub repo {repo} found, but {reason}; not changing it")
+        if state == "no-admin":
+            return stop(f"GitHub repo {repo} is archived, but you have no admin permission to unarchive it")
+        if not is_clone:
+            return stop(f"GitHub repo {repo} does not exist", f" and {dest} is not a git clone")
+        note(f"GitHub repo {repo} does not exist")
     if shutil.which("git") is None:
-        print(f"arc: note: git is not installed; not creating a GitHub repo for {dest}", file=sys.stderr)
+        return stop(f"git is not installed; not creating a GitHub repo for {dest}")
+    if not auto and not ask(f"Create a GitHub repo for {dest} and push it?", canceled):
         return
-    if not ask(f"Create a GitHub repo for {dest} and push it?", canceled):
-        return
-    default = repo or f"{github_step('reading the gh login', dest, github.login)}/{dest.name}"
-    while not github.valid_name(name := prompt(f"GitHub repo [{default}]:", default, canceled)):
-        print("arc: the name must be owner/name", file=sys.stderr)
-    while (visibility := prompt("Visibility (private/public) [private]:", "private", canceled).lower()) \
-            not in ("private", "public"):
-        print("arc: the visibility must be private or public", file=sys.stderr)
+    if name is None:
+        default = repo or f"{github_step('reading the gh login', dest, github.login)}/{dest.name}"
+        if auto:
+            name = default
+        else:
+            while not github.valid_name(name := prompt(f"GitHub repo [{default}]:", default, canceled)):
+                print("arc: the name must be owner/name", file=sys.stderr)
+    if visibility is None:
+        if auto:
+            visibility = "private"
+        else:
+            while (visibility := prompt("Visibility (private/public) [private]:", "private", canceled).lower()) \
+                    not in ("private", "public"):
+                print("arc: the visibility must be private or public", file=sys.stderr)
     github_step(f"creating GitHub repo {name}", dest, lambda: github.create(name, visibility))
     record_repo_event(archive_dir, "repo_created", archive_id, name, visibility=visibility)
     try:
@@ -259,12 +287,19 @@ def run(args: argparse.Namespace, progress: Progress) -> None:
         to = args.to if args.to is not None or not interactive() else ask_restore_dir(cfg, args.id)
         dest = restore.restore(cfg, args.id, to=to, force=args.force, progress=progress)
         print(f"restored to {dest}", flush=True)
-        if interactive():
-            restore_repo(args.id, dest, cfg.archive_dir)
+        if args.restore_repo or (args.restore_repo is None and interactive()):
+            restore_repo(args.id, dest, cfg.archive_dir, auto=bool(args.restore_repo),
+                         name=args.repo_name, visibility=args.visibility)
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "restore":
+        if (args.repo_name is not None or args.visibility is not None) and not args.restore_repo:
+            parser.error("--repo-name and --visibility need --restore-repo")
+        if args.repo_name is not None and not github.valid_name(args.repo_name):
+            parser.error("--repo-name must be owner/name")
     progress = Progress()
     try:
         run(args, progress)

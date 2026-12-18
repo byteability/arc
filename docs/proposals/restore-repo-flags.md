@@ -71,13 +71,13 @@ elif args.restore_repo is None and interactive():
 |---|---|---|
 | repo archived, admin | ask, unarchive on yes | unarchive |
 | repo not archived (`active`) | note | note `GitHub repo X is not archived`, exit 0 (the repo is already usable) |
-| repo archived, no admin | note | error: `restored to DEST but GitHub repo X is archived, and you have no admin permission to unarchive it` |
-| `gh` missing or fails | note | error: `restored to DEST but GitHub repo X found, but <reason>` |
+| repo archived, no admin | note | error: `restored to DEST but GitHub repo X is archived, but you have no admin permission to unarchive it` |
+| `gh` missing or fails | note | error: `restored to DEST but GitHub repo X found, but <reason>; not changing it` |
 | repo missing, folder is a clone | note, ask to create | note, create and push |
 | repo missing, folder is not a clone | note | error: `restored to DEST but GitHub repo X does not exist and DEST is not a git clone` |
 | no repo, clone without `origin` | ask to create | create and push |
 | no repo, not a clone or `origin` not on github.com | nothing | error: `restored to DEST but no GitHub repo was found and DEST is not a git clone without origin` |
-| creation needed, `git` or `gh` missing | note | error with the same reason |
+| creation needed, `git` or `gh` missing | note | error: `restored to DEST but <the note text>` |
 | create or push fails | error (unchanged) | error (unchanged) |
 
 Create uses `--repo-name` if given, else the repo name from the history or the origin, else `<gh login>/<folder name>`, the same default as the `GitHub repo [...]:` question. Visibility is `--visibility`, else `private`. `--repo-name` and `--visibility` are ignored when arc unarchives a repo instead of creating one.
