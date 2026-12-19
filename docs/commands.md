@@ -227,6 +227,63 @@ unarchived GitHub repo acme/proj
 
 arc stores no GitHub token. It uses the account that `gh` and `git` are set up with.
 
+## arc tui
+
+```
+arc tui [--archive-dir DIR]
+```
+
+Opens a full-screen terminal UI to browse the history and to add and restore archives. In the TUI, you answer every question in a form before anything runs. It needs a terminal, and it uses the `curses` module of Python, which exists on macOS and Linux.
+
+| Option | Effect |
+|---|---|
+| `--archive-dir DIR` | use the history and archives in `DIR` |
+
+The screen shows:
+
+- the archives, newest first, in the same format as `arc list`;
+- a filter line, which matches the same way as `arc search`;
+- the details of the selected archive: every field of its history record, and its later events (`restore`, `repo_archived`, `repo_unarchived`, `repo_created`, `project_archived`, `delete_failed`).
+
+When the terminal is narrower than 60 columns, the details go under the list instead of to its right.
+
+| Key | In the list | In a form |
+|---|---|---|
+| ↑ ↓ | move the selection | previous / next field |
+| PgUp PgDn Home End | move the selection by a page, or to the top or the end | |
+| `/` | edit the filter (Enter: done, Esc: clear) | |
+| `a` | open the add form | |
+| `r`, Enter | open the restore form of the selected archive | |
+| Tab, Shift+Tab | | next / previous field |
+| Space | | toggle a checkbox, or the next choice |
+| ← → | | change a choice, or move in a text field |
+| Enter | | next field; on the last field or on the OK button, run |
+| Ctrl+S | | run |
+| Esc | | close the form; nothing runs |
+| `q` | quit | |
+| Ctrl+C | quit (exit `130`) | quit (exit `130`) |
+
+**Add form.** First, enter the folder. arc checks it the same way as `arc add` and shows the error under the field when the folder cannot be archived. Then a second form shows:
+
+- *Delete the source after archiving*, the same as `--delete`;
+- *Archive bender project SLUG*, with its resources, when the folder belongs to a bender project ([Bender project of the folder](#bender-project-of-the-folder));
+- *Archive GitHub repo OWNER/NAME*, when the folder is a clone ([GitHub repo of the folder](#github-repo-of-the-folder)). It is disabled while the bender project is checked.
+
+When arc cannot archive the project or the repo, the form shows the same `note:` text as `arc add`.
+
+**Restore form.** The form has these fields:
+
+| Field | Same as |
+|---|---|
+| *Restore into folder* (default: the original parent folder) | `--to DIR` |
+| *Overwrite an existing target* | `--force` |
+| *GitHub repo*: `Skip` (default) | `--no-restore-repo` |
+| *GitHub repo*: `Unarchive or create` | `--restore-repo` |
+| *Repo name* (empty: the default of `--restore-repo`) | `--repo-name OWNER/NAME` |
+| *Visibility* | `--visibility private\|public` |
+
+After a form, arc leaves the full-screen mode and runs the same code as `arc add` or `arc restore`. It first shows the matching command (for example `$ arc restore proj-20261111T101530Z --to /tmp/x --no-restore-repo`), then the progress and the output. An error or a Ctrl+C stops only that operation: arc prints `arc: error: …` or `arc: user canceled: …`, and the TUI comes back after you press Enter. The TUI never asks questions on stdin.
+
 ## arc update
 
 ```

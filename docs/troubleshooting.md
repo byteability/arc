@@ -16,6 +16,9 @@ The path points to a file. Fix the path.
 **`ZSTD_LEVEL must be an integer, got 'max'`**
 Set `ZSTD_LEVEL` to a number such as `10`, or remove it to use the default.
 
+**`arc tui needs a terminal`**
+`arc tui` was run in a script, a pipe, or with stdin or stderr redirected. Run it in a terminal, or use `arc list`, `arc add` and `arc restore` in scripts.
+
 **`argument command: invalid choice: …`** or **`unrecognized arguments: …`**
 A typo in the command or a flag. See `arc --help` or the [command reference](commands.md).
 
@@ -89,6 +92,11 @@ The folder is restored and recorded, but arc couldn't unarchive or create the Gi
 
 **`--repo-name and --visibility need --restore-repo`** / **`--repo-name must be owner/name`** (exit code 2)
 Nothing was restored. Add `--restore-repo`, or give the name as `owner/name`.
+
+## `arc tui`
+
+**`arc tui needs the curses module (not available on this platform)`** (exit code 1)
+This Python has no `curses` module, as on Windows. Use the other commands, or run arc on macOS or Linux.
 
 ## `arc update` (exit code 1)
 

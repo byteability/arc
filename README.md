@@ -26,6 +26,7 @@ arc add ~/work/proj --delete     # archive, then delete the source
 arc list                         # newest first
 arc search proj
 arc restore proj-20261111T101530Z [--to DIR]
+arc tui                          # browse, add and restore in a terminal UI
 ```
 
 ## Documentation
