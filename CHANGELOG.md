@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/byteability/arc/compare/v0.9.0...v0.10.0) (2026-12-19)
+
+
+### Features
+
+* add arc tui, a terminal UI with forms for add and restore ([#51](https://github.com/byteability/arc/issues/51)) ([99f20cc](https://github.com/byteability/arc/commit/99f20cce70f8b6dc77abc3988c7e5a627fb83cf7))
+* **restore:** add flags to answer the GitHub repo questions in advance ([#49](https://github.com/byteability/arc/issues/49)) ([7d733f8](https://github.com/byteability/arc/commit/7d733f8e605cceed804390459b3e22b7914abad9))
+
 ## [0.9.0](https://github.com/byteability/arc/compare/v0.8.1...v0.9.0) (2026-12-14)
 
 
