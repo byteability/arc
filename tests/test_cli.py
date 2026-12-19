@@ -332,6 +332,37 @@ class CliTests(TempEnvCase):
     def test_usage_error_exit_2(self):
         self.assertEqual(self.run_cli("bogus")[0], 2)
 
+    def test_tui_needs_terminal(self):
+        with mock.patch("arc.tui.run") as run:
+            code, _, err = self.run_cli("tui")
+        self.assertEqual((code, err), (2, "arc: error: arc tui needs a terminal\n"))
+        run.assert_not_called()
+
+    def test_tui_on_terminal(self):
+        with mock.patch("arc.cli.interactive", return_value=True), mock.patch("arc.tui.run") as run:
+            code, _, _ = self.run_cli("tui")
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0].archive_dir, self.archive_dir)
+
+    def test_tui_config_error(self):
+        del os.environ["ARCHIVE_DIR"]
+        with mock.patch("arc.cli.interactive", return_value=True), mock.patch("arc.tui.run") as run:
+            code, _, err = self.run_cli("tui")
+        self.assertEqual(code, 2)
+        self.assertIn("ARCHIVE_DIR is not set", err)
+        run.assert_not_called()
+
+    def test_tui_without_curses(self):
+        with mock.patch("arc.cli.interactive", return_value=True), mock.patch.dict("sys.modules", {"curses": None}):
+            code, _, err = self.run_cli("tui")
+        self.assertEqual((code, err), (1, "arc: error: arc tui needs the curses module (not available on this platform)\n"))
+
+    def test_tui_ctrl_c(self):
+        with mock.patch("arc.cli.interactive", return_value=True), \
+                mock.patch("arc.tui.run", side_effect=KeyboardInterrupt):
+            code, _, err = self.run_cli("tui")
+        self.assertEqual((code, err), (130, "arc: user canceled\n"))
+
     def test_human_size(self):
         self.assertEqual(cli.human_size(500), "500 B")
         self.assertEqual(cli.human_size(1536), "1.5 KB")

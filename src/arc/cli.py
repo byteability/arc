@@ -14,6 +14,7 @@ from arc.config import ConfigError
 from arc.github import GitHubError
 from arc.install import version_string
 from arc.progress import Progress, human_size
+from arc.tui import TuiError
 from arc.update import UpdateError
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_CANCELED = 0, 1, 2, 130
@@ -54,6 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--visibility", choices=("private", "public"),
                    help="visibility of the repo that --restore-repo creates (default: private)")
 
+    sub.add_parser("tui", parents=[common], help="browse, add and restore archives in a terminal UI")
+
     p = sub.add_parser("update", help="install the latest release")
     p.add_argument("--force", action="store_true", help="reinstall the latest release even if it can't be compared")
     return parser
@@ -77,23 +80,29 @@ def ask(question: str, canceled: str = "nothing was archived") -> bool:
     return prompt(f"{question} [y/N/c]", "", canceled).lower() in ("y", "yes")
 
 
+def project_info(src: Path) -> tuple[str | None, list[str], str | None]:
+    """Return (slug, resource lines, note) for the bender project of src. A note means it cannot be archived now."""
+    slug = bender.detect(src)
+    if slug is None:
+        return None, [], None
+    reason = bender.check()
+    if reason:
+        return slug, [], f"bender project {slug} found, but {reason}; not archiving it"
+    try:
+        return slug, bender.resources(slug), None
+    except BenderError as e:
+        return slug, [], f"bender project {slug} found, but bender could not show it ({e}); not archiving it"
+
+
 def confirm_project(folder: str, archive_dir: Path) -> str | None:
     """Ask if the bender project of the folder must be marked archived. Return its slug on a Yes answer."""
     src = archiver.validate_source(folder, archive_dir)
     if not interactive():
         return None
-    slug = bender.detect(src)
-    if slug is None:
-        return None
-    reason = bender.check()
-    if reason:
-        print(f"arc: note: bender project {slug} found, but {reason}; not archiving it", file=sys.stderr)
-        return None
-    try:
-        lines = bender.resources(slug)
-    except BenderError as e:
-        print(f"arc: note: bender project {slug} found, but bender could not show it ({e}); not archiving it",
-              file=sys.stderr)
+    slug, lines, note = project_info(src)
+    if note:
+        print(f"arc: note: {note}", file=sys.stderr)
+    if slug is None or note:
         return None
     print(f"bender project {slug} has these resources:", file=sys.stderr)
     for line in lines or ["(none)"]:
@@ -125,17 +134,24 @@ def archive_project(slug: str, rec: dict, archive_dir: Path) -> None:
     print(f"archived bender project {slug}")
 
 
+def repo_info(src: Path) -> tuple[str | None, str | None]:
+    """Return (repo, note) for the GitHub repo of src. A note means it cannot be archived now."""
+    repo = github.detect(src)
+    if repo is None:
+        return None, None
+    reason = github.check(repo)
+    return repo, (f"GitHub repo {repo} found, but {reason}; not archiving it" if reason else None)
+
+
 def confirm_repo(folder: str, archive_dir: Path) -> str | None:
     """Ask if the GitHub repo of the folder must be archived too. Return "owner/repo" on a Yes answer."""
     src = archiver.validate_source(folder, archive_dir)
     if not interactive():
         return None
-    repo = github.detect(src)
-    if repo is None:
-        return None
-    reason = github.check(repo)
-    if reason:
-        print(f"arc: note: GitHub repo {repo} found, but {reason}; not archiving it", file=sys.stderr)
+    repo, note = repo_info(src)
+    if note:
+        print(f"arc: note: {note}", file=sys.stderr)
+    if repo is None or note:
         return None
     return repo if ask(f"Archive GitHub repo {repo} as well?") else None
 
@@ -262,6 +278,31 @@ def restore_repo(archive_id: str, dest: Path, archive_dir: Path, auto: bool = Fa
     print(f"created GitHub repo {name}")
 
 
+def add(cfg: config.Config, folder: str, progress: Progress, delete: bool = False, project: str | None = None,
+        repo: str | None = None, record_project: str | None = None) -> dict:
+    """Archive folder, then archive its bender project or GitHub repo when given. Return the add record."""
+    rec = archiver.create(folder, cfg, delete=delete, progress=progress, project=record_project)
+    print(f"{rec['id']}  {cfg.archive_dir / rec['archive_path']}")
+    if rec["source_deleted"]:
+        print(f"deleted {rec['source_path']}")
+    if project:
+        archive_project(project, rec, cfg.archive_dir)
+    if repo:
+        archive_repo(repo, rec, cfg.archive_dir)
+    return rec
+
+
+def restore_cmd(cfg: config.Config, archive_id: str, progress: Progress, to: str | None = None, force: bool = False,
+                restore_repo_step: bool | None = None, name: str | None = None,
+                visibility: str | None = None) -> Path:
+    """Restore an archive, then run the GitHub step: True without questions, False never, None asks on a terminal."""
+    dest = restore.restore(cfg, archive_id, to=to, force=force, progress=progress)
+    print(f"restored to {dest}", flush=True)
+    if restore_repo_step or (restore_repo_step is None and interactive()):
+        restore_repo(archive_id, dest, cfg.archive_dir, auto=bool(restore_repo_step), name=name, visibility=visibility)
+    return dest
+
+
 def run(args: argparse.Namespace, progress: Progress) -> None:
     if args.command == "update":
         print(update.update(force=args.force))
@@ -270,14 +311,7 @@ def run(args: argparse.Namespace, progress: Progress) -> None:
     if args.command == "add":
         project = None if args.project else confirm_project(args.folder, cfg.archive_dir)
         repo = None if project or args.project else confirm_repo(args.folder, cfg.archive_dir)
-        rec = archiver.create(args.folder, cfg, delete=args.delete, progress=progress, project=args.project)
-        print(f"{rec['id']}  {cfg.archive_dir / rec['archive_path']}")
-        if rec["source_deleted"]:
-            print(f"deleted {rec['source_path']}")
-        if project:
-            archive_project(project, rec, cfg.archive_dir)
-        if repo:
-            archive_repo(repo, rec, cfg.archive_dir)
+        add(cfg, args.folder, progress, delete=args.delete, project=project, repo=repo, record_project=args.project)
     elif args.command in ("list", "search"):
         rows = (history.list_archives(cfg.archive_dir, args.limit) if args.command == "list"
                 else history.search(cfg.archive_dir, args.term))
@@ -285,11 +319,25 @@ def run(args: argparse.Namespace, progress: Progress) -> None:
             print(format_row(r))
     elif args.command == "restore":
         to = args.to if args.to is not None or not interactive() else ask_restore_dir(cfg, args.id)
-        dest = restore.restore(cfg, args.id, to=to, force=args.force, progress=progress)
-        print(f"restored to {dest}", flush=True)
-        if args.restore_repo or (args.restore_repo is None and interactive()):
-            restore_repo(args.id, dest, cfg.archive_dir, auto=bool(args.restore_repo),
-                         name=args.repo_name, visibility=args.visibility)
+        restore_cmd(cfg, args.id, progress, to=to, force=args.force, restore_repo_step=args.restore_repo,
+                    name=args.repo_name, visibility=args.visibility)
+    elif args.command == "tui":
+        from arc import tui
+        tui.run(cfg)
+
+
+ERRORS = (ConfigError, ArchiveError, BenderError, GitHubError, UpdateError, TuiError, OSError, tarfile.TarError)
+
+
+def report(e: BaseException, progress: Progress) -> int:
+    """Print an error or a cancel the way every command does, and return the exit code."""
+    progress.close()
+    if isinstance(e, (Canceled, KeyboardInterrupt)):
+        detail = f": {e}" if isinstance(e, Canceled) else ""
+        print(f"arc: user canceled{detail}", file=sys.stderr)
+        return EXIT_CANCELED
+    print(f"arc: error: {e}", file=sys.stderr)
+    return EXIT_USAGE if isinstance(e, ConfigError) else EXIT_ERROR
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -300,20 +348,15 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--repo-name and --visibility need --restore-repo")
         if args.repo_name is not None and not github.valid_name(args.repo_name):
             parser.error("--repo-name must be owner/name")
+    if args.command == "tui" and not interactive():
+        print("arc: error: arc tui needs a terminal", file=sys.stderr)
+        return EXIT_USAGE
     progress = Progress()
     try:
         run(args, progress)
-    except (ConfigError, ArchiveError, BenderError, GitHubError, UpdateError, OSError, tarfile.TarError) as e:
-        progress.close()
-        print(f"arc: error: {e}", file=sys.stderr)
-        return EXIT_USAGE if isinstance(e, ConfigError) else EXIT_ERROR
-    except (Canceled, KeyboardInterrupt) as e:
-        progress.close()
-        detail = f": {e}" if isinstance(e, Canceled) else ""
-        print(f"arc: user canceled{detail}", file=sys.stderr)
-        return EXIT_CANCELED
+    except (*ERRORS, Canceled, KeyboardInterrupt) as e:
+        return report(e, progress)
     return EXIT_OK
-
 
 if __name__ == "__main__":
     sys.exit(main())

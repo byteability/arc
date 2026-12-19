@@ -59,12 +59,14 @@ def list_archives(archive_dir: Path, limit: int | None = None) -> list[dict]:
     return records[:limit] if limit is not None else records
 
 
-def search(archive_dir: Path, term: str) -> list[dict]:
+def matches(record: dict, term: str) -> bool:
+    """True when term is in the source path or the id of the add record, ignoring case."""
     term = term.casefold()
-    return [
-        r for r in archives(archive_dir)
-        if term in str(r.get("source_path", "")).casefold() or term in str(r.get("id", "")).casefold()
-    ]
+    return term in str(record.get("source_path", "")).casefold() or term in str(record.get("id", "")).casefold()
+
+
+def search(archive_dir: Path, term: str) -> list[dict]:
+    return [r for r in archives(archive_dir) if matches(r, term)]
 
 
 def repo_for(archive_dir: Path, archive_id: str) -> str | None:
