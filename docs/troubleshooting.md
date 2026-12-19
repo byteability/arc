@@ -79,6 +79,17 @@ The file's sha256 differs from the one recorded when it was made. Nothing was ex
 **`target exists, use --force to overwrite: …`**
 The folder is already there. Restore elsewhere with `--to DIR`, or pass `--force` to extract over it (existing files with the same path are replaced, others are kept).
 
+**`restored to … but …`** (with `--restore-repo`)
+The folder is restored and recorded, but arc couldn't unarchive or create the GitHub repo. The reason follows `but`:
+
+- `GitHub repo … is archived, but you have no admin permission to unarchive it`: ask a repo admin to unarchive it.
+- `GitHub repo … found, but gh is not installed` (or `gh could not read it`): install or log in to the [GitHub CLI](https://cli.github.com/), then run `gh repo unarchive owner/repo`.
+- `GitHub repo … does not exist and … is not a git clone`, or `no GitHub repo was found and … is not a git clone without origin`: arc only creates a repo for a git clone. Create it yourself if you need one.
+- `git is not installed` or `gh is not installed; not creating a GitHub repo`: install the missing tool, then create the repo yourself.
+
+**`--repo-name and --visibility need --restore-repo`** / **`--repo-name must be owner/name`** (exit code 2)
+Nothing was restored. Add `--restore-repo`, or give the name as `owner/name`.
+
 ## `arc update` (exit code 1)
 
 **``arc is not installed with `uv tool` (environment: …); update it the way you installed it``**

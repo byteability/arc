@@ -153,7 +153,7 @@ clientx-site-20261001T120000Z  2026-10-01T12:00:00Z   310.4 MB             /User
 ## arc restore
 
 ```
-arc restore ID [--to DIR] [--force] [--archive-dir DIR]
+arc restore ID [--to DIR] [--force] [--restore-repo [--repo-name OWNER/NAME] [--visibility private|public] | --no-restore-repo] [--archive-dir DIR]
 ```
 
 Restores the archive `ID` (as shown by `list`/`search`). By default it goes back to its original location: the folder's original parent directory, under its original name. arc checks the archive's sha256 against the history before extracting anything.
@@ -170,7 +170,13 @@ Press Enter to keep the original location. Type another folder to use it as `--t
 |---|---|
 | `--to DIR` | restore into `DIR` instead; the folder is created as `DIR/<original folder name>`, and `DIR` is created if needed |
 | `--force` | restore even if the target folder already exists; files from the archive overwrite existing files with the same path, other existing files are kept |
+| `--restore-repo` | unarchive or create the GitHub repo of the archive without questions, on a terminal or not; see [GitHub repo of the archive](#github-repo-of-the-archive) |
+| `--no-restore-repo` | skip the GitHub step: no questions, no `gh` call, no notes |
+| `--repo-name OWNER/NAME` | with `--restore-repo`, the name of the repo arc creates (default: the same default as the question) |
+| `--visibility private\|public` | with `--restore-repo`, the visibility of the repo arc creates (default: `private`) |
 | `--archive-dir DIR` | read archives and history from `DIR` |
+
+`--repo-name` and `--visibility` need `--restore-repo`, and `--repo-name` must be `owner/name`. Otherwise arc exits with status 2 and restores nothing.
 
 Output: the restored path.
 
@@ -183,7 +189,7 @@ Every restore is recorded in the history as a `restore` event.
 
 ### GitHub repo of the archive
 
-On a terminal, after the restore is recorded, arc looks for the GitHub repo of the archive. It uses the repo from the `repo_archived` event of `ID`, which `arc add` wrote when it archived the repo. If there is no such event, it uses the `origin` remote of the restored folder, with the same rules as [`arc add`](#github-repo-of-the-folder). Then arc checks the repo with `gh repo view`:
+On a terminal (or with `--restore-repo`, see [Without questions](#without-questions)), after the restore is recorded, arc looks for the GitHub repo of the archive. It uses the repo from the `repo_archived` event of `ID`, which `arc add` wrote when it archived the repo. If there is no such event, it uses the `origin` remote of the restored folder, with the same rules as [`arc add`](#github-repo-of-the-folder). Then arc checks the repo with `gh repo view`:
 
 - **The repo is archived**, and your account has admin permission on it. arc asks `Unarchive GitHub repo acme/proj? [y/N/c]`. After a yes, it runs `gh repo unarchive acme/proj --yes` and prints `unarchived GitHub repo acme/proj`.
 - **The repo does not exist** on GitHub (for example, it was deleted), and the restored folder is a git clone. arc prints a note and asks if it must create a new repo (see below).
@@ -201,6 +207,23 @@ Visibility (private/public) [private]:
 The default name is the old repo. Without an old repo, it is `<your gh login>/<folder name>`. The name must be `owner/name`; arc asks again for an invalid name or visibility. arc then runs `gh repo create acme/proj --private` (or `--public`), points the `origin` remote of the restored folder at the new repo, and pushes all branches and tags with `git push -u origin --all` and `git push origin --tags`. The remote URL uses SSH if the old `origin` used SSH, else HTTPS; without an old `origin`, it follows `gh config get git_protocol`. arc prints `created GitHub repo acme/proj`. This step needs `git` on `PATH`.
 
 Type `c` at any of these questions to stop. The folder stays restored and GitHub is not changed. If a `gh` or `git` command fails, arc exits with status 1 and the folder stays restored. If the push fails, the repo exists and arc prints the command to push again.
+
+#### Without questions
+
+`--restore-repo` runs this step without questions, also in scripts and pipes:
+
+- An archived repo is unarchived.
+- A repo is created and the folder pushed when a question would offer it. The name is `--repo-name`, else the default name above. The visibility is `--visibility`, else `private`.
+- A repo that is not archived only gets the `is not archived` note, and arc exits with status 0.
+- In every other case, arc can't restore the repo. It prints `arc: error: restored to DIR but ...` with the reason, and exits with status 1. The folder stays restored and recorded.
+
+```
+$ arc restore proj-20261111T101530Z --to /tmp/check --restore-repo
+restored to /tmp/check/proj
+unarchived GitHub repo acme/proj
+```
+
+`--no-restore-repo` skips the step, also on a terminal. Without either flag, arc asks on a terminal and does nothing in scripts and pipes.
 
 arc stores no GitHub token. It uses the account that `gh` and `git` are set up with.
 
